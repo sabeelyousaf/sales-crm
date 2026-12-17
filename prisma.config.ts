@@ -10,6 +10,7 @@ export default defineConfig({
     seed: "node ./prisma/seed.cjs",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Migrations need a session connection; DIRECT_URL is only required behind a transaction pooler
+    url: process.env["DIRECT_URL"] || process.env["DATABASE_URL"],
   },
 });
