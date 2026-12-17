@@ -1,0 +1,203 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  /* Insurance CareRCM brand: slate navy #2f4058 + steel blue #557a8e (from the logo) */
+  --background: #f4f7f9; /* surface */
+  --foreground: #18222d; /* on_surface */
+
+  --card: #ffffff; /* surface_container_lowest */
+  --card-foreground: #18222d;
+
+  --popover: #ffffff;
+  --popover-foreground: #111d23;
+
+  --primary: #2f4058;
+  --primary-container: #4a687c; /* primary_container */
+  --primary-foreground: #ffffff;
+
+  --secondary: #dde8ee; /* secondary_container (Stamped) */
+  --secondary-foreground: #2f4058; /* on_secondary_fixed_variant */
+
+  --muted: #eaf0f3; /* surface_container_low */
+  --muted-foreground: #4a5563; /* on_surface_variant */
+
+  --accent: #4f7489; /* surface_tint (financial accent) */
+  --accent-foreground: #ffffff;
+
+  --destructive: #ffdad6; /* error_container (Urgent/Expired) */
+  --destructive-foreground: #93000a; /* on_error_container */
+
+  --border: color-mix(in srgb, #c3c6d1 15%, transparent); /* outline_variant @ 15% */
+  --input: #eaf0f3; /* surface_container_low */
+  --ring: #4a687c;
+
+  --chart-1: #2f4058;
+  --chart-2: #557a8e;
+  --chart-3: #8fb0c0;
+  --chart-4: #b9824a;
+  --chart-5: #3e5a70;
+  --radius: 0.625rem;
+  --sidebar: #f8fafb; /* light sidebar base */
+  --sidebar-foreground: #18222d;
+  --sidebar-primary: #2f4058;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #4f7489;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: color-mix(in srgb, #c3c6d1 15%, transparent);
+  --sidebar-ring: #4a687c;
+}
+
+.dark {
+  /* Design System: Sovereign Ledger (dark approximation) */
+  --background: #121a22;
+  --foreground: #eef3f6;
+
+  --card: #1a2530;
+  --card-foreground: #eef3f6;
+
+  --popover: #0f243a;
+  --popover-foreground: #f4faff;
+
+  --primary: #4a687c;
+  --primary-container: #2f4058;
+  --primary-foreground: #ffffff;
+
+  --secondary: #dde8ee;
+  --secondary-foreground: #2f4058;
+
+  --muted: #22303c;
+  --muted-foreground: #b4c0ca;
+
+  --accent: #6f97ab;
+  --accent-foreground: #ffffff;
+
+  --destructive: #ffdad6;
+  --destructive-foreground: #93000a;
+
+  --border: color-mix(in srgb, #c3c6d1 15%, transparent);
+  --input: #22303c;
+  --ring: #6f97ab;
+
+  --chart-1: #b7cdd8;
+  --chart-2: #7fa3b5;
+  --chart-3: #4a687c;
+  --chart-4: #e0b98a;
+  --chart-5: #9fbccb;
+
+  --sidebar: #16202a;
+  --sidebar-foreground: #eef3f6;
+  --sidebar-primary: #3e5a70;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #557a8e;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: color-mix(in srgb, #c3c6d1 15%, transparent);
+  --sidebar-ring: #6f97ab;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-inter);
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-manrope);
+  }
+  button {
+    @apply cursor-pointer;
+  }
+  a {
+    @apply cursor-pointer;
+  }
+
+  /* Global scrollbar styling: slimmer and cleaner */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--primary) 45%, transparent) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--primary) 40%, transparent);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--primary) 60%, transparent);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .btn-hover {
+    @apply hover:opacity-75 transition-opacity duration-200;
+  }
+  .icon-btn {
+    @apply cursor-pointer hover:bg-muted transition-colors duration-200;
+  }
+}

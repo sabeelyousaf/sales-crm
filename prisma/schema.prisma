@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // DATABASE_URL is supplied through prisma.config.ts
+}
+
+/// role: ADMIN | SALES_MANAGER | SALES_REP
+model User {
+  id           Int     @id @default(autoincrement())
+  email        String  @unique
+  passwordHash String
+  role         String  @default("SALES_REP")
+  isActive     Boolean @default(true)
+
+  /// Sales reps report to a sales manager
+  managerId Int?
+  manager   User?  @relation("TeamHierarchy", fields: [managerId], references: [id], onDelete: SetNull)
+  reports   User[] @relation("TeamHierarchy")
+
+  displayName String?
+  phone       String?
+  jobTitle    String?
+  avatarUrl   String?
+
+  resetOtp        String?
+  resetOtpExpires DateTime?
+
+  twoFactorEnabled Boolean @default(false)
+  twoFactorSecret  String?
+
+  leads         Lead[]
+  contacts      Contact[]
+  deals         Deal[]
+  assignedTasks Task[]             @relation("TaskAssignee")
+  createdTasks  Task[]             @relation("TaskCreator")
+  notes         Note[]
+  stageChanges  DealStageHistory[]
+  notifications Notification[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([managerId])
+}
+
+/// status: New | Contacted | Qualified | Unqualified | Converted
+model Lead {
+  id             Int     @id @default(autoincrement())
+  name           String
+  company        String?
+  email          String?
+  phone          String?
+  source         String?
+  status         String  @default("New")
+  estimatedValue Float?
+
+  ownerId Int
+  owner   User @relation(fields: [ownerId], references: [id])
+
+  convertedAt        DateTime?
+  convertedContactId Int?
+  convertedContact   Contact?  @relation(fields: [convertedContactId], references: [id], onDelete: SetNull)
+  convertedDealId    Int?      @unique
+  convertedDeal      Deal?     @relation(fields: [convertedDealId], references: [id], onDelete: SetNull)
+
+  tasks Task[]
+  notes Note[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([status])
+}
+
+model Contact {
+  id        Int     @id @default(autoincrement())
+  firstName String
+  lastName  String?
+  email     String?
+  phone     String?
+  company   String?
+  jobTitle  String?
+  address   String?
+
+  ownerId Int
+  owner   User @relation(fields: [ownerId], references: [id])
+
+  deals       Deal[]
+  tasks       Task[]
+  notes       Note[]
+  sourceLeads Lead[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId])
+}
+
+model PipelineStage {
+  id          Int     @id @default(autoincrement())
+  name        String  @unique
+  position    Int
+  /// Win probability in percent, used for the weighted forecast
+  probability Int     @default(0)
+  isWon       Boolean @default(false)
+  isLost      Boolean @default(false)
+
+  deals       Deal[]
+  historyTo   DealStageHistory[] @relation("HistoryTo")
+  historyFrom DealStageHistory[] @relation("HistoryFrom")
+}
+
+/// status: OPEN | WON | LOST (kept in sync with the stage's isWon / isLost flags)
+model Deal {
+  id                Int       @id @default(autoincrement())
+  title             String
+  value             Float     @default(0)
+  currency          String    @default("USD")
+  status            String    @default("OPEN")
+  expectedCloseDate DateTime?
+  closedAt          DateTime?
+  lostReason        String?
+
+  stageId Int
+  stage   PipelineStage @relation(fields: [stageId], references: [id])
+
+  ownerId Int
+  owner   User @relation(fields: [ownerId], references: [id])
+
+  contactId Int?
+  contact   Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  sourceLead   Lead?
+  stageHistory DealStageHistory[]
+  tasks        Task[]
+  notes        Note[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([stageId])
+  @@index([status])
+}
+
+model DealStageHistory {
+  id          Int            @id @default(autoincrement())
+  dealId      Int
+  deal        Deal           @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  fromStageId Int?
+  fromStage   PipelineStage? @relation("HistoryFrom", fields: [fromStageId], references: [id])
+  toStageId   Int
+  toStage     PipelineStage  @relation("HistoryTo", fields: [toStageId], references: [id])
+  changedById Int?
+  changedBy   User?          @relation(fields: [changedById], references: [id], onDelete: SetNull)
+  changedAt   DateTime       @default(now())
+
+  @@index([dealId])
+}
+
+/// status: OPEN | DONE   priority: low | medium | high   type: Call | Email | Meeting | Follow-up | Other
+model Task {
+  id          Int       @id @default(autoincrement())
+  title       String
+  description String?
+  type        String    @default("Follow-up")
+  priority    String    @default("medium")
+  status      String    @default("OPEN")
+  dueDate     DateTime?
+  completedAt DateTime?
+  /// Set when the due/overdue reminder notification has been sent
+  remindedAt  DateTime?
+
+  assigneeId  Int
+  assignee    User @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdById Int?
+  createdBy   User? @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  leadId    Int?
+  lead      Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  contactId Int?
+  contact   Contact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  dealId    Int?
+  deal      Deal?    @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([assigneeId, status])
+  @@index([dueDate])
+}
+
+model Note {
+  id      Int    @id @default(autoincrement())
+  content String
+
+  authorId Int?
+  author   User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  leadId    Int?
+  lead      Lead?    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  contactId Int?
+  contact   Contact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  dealId    Int?
+  deal      Deal?    @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+  @@index([contactId])
+  @@index([dealId])
+}
+
+model Notification {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  message   String
+  linkUrl   String?
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@index([userId, readAt])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  userEmail String?
+  action    String
+  entity    String
+  entityId  Int?
+  summary   String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

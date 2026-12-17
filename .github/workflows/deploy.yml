@@ -1,0 +1,86 @@
+name: Deploy Sales CRM
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '20'
+
+      - name: Install dependencies locally
+        run: npm install
+
+      - name: Copy .env.prod to .env
+        run: cp .env.prod .env
+
+      - name: Set up SSH key
+        run: |
+          mkdir -p ~/.ssh
+          eval "$(ssh-agent -s)"
+          echo "${{ secrets.SSHKEY }}" | tr -d '\r' > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-add ~/.ssh/id_rsa
+
+      - name: Sync files to the VPS
+        env:
+          HOST: ${{ secrets.HOST }}
+          USERNAME: ${{ secrets.USERNAME }}
+          PORT: ${{ secrets.PORT }}
+          REMOTE_DIR: /node-hosting/visaflow
+        run: |
+          rsync -avz --exclude 'node_modules' --exclude '.git' --exclude '.github' \
+            -e "ssh -i ~/.ssh/id_rsa -p $PORT -o StrictHostKeyChecking=no" . \
+            $USERNAME@$HOST:$REMOTE_DIR
+
+      - name: Run build commands on VPS
+        env:
+          HOST: ${{ secrets.HOST }}
+          USERNAME: ${{ secrets.USERNAME }}
+          PORT: ${{ secrets.PORT }}
+          REMOTE_DIR: /node-hosting/visaflow
+        run: |
+          ssh -i ~/.ssh/id_rsa -p $PORT -o StrictHostKeyChecking=no $USERNAME@$HOST << 'EOF'
+          set -e  # Stop on any error
+          # Load nvm if you're using it
+          export NVM_DIR="$HOME/.nvm"
+          [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+          nvm use 20
+
+          echo "Node version: $(node -v)"
+          echo "PM2 version: $(pm2 -v)"
+
+          cd /node-hosting/visaflow || { echo "Failed to change directory"; exit 1; }
+
+          # Clean up old build and dependencies
+          rm -rf node_modules .next
+          rm -f package-lock.json
+
+          # Install dependencies
+          npm install
+
+          # Generate Prisma client
+          npx prisma generate
+
+          # Apply database migrations
+          npx prisma migrate deploy
+
+          # Run seed script (if applicable)
+          npm run seed
+
+          # Build the Next.js app
+          npm run build
+
+          # Update PM2 and restart the app
+          pm2 update
+          pm2 start ecosystem.config.js --name visaflow-next-app || pm2 restart visaflow-next-app
+          EOF
