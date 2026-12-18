@@ -19,12 +19,19 @@ import { formatDate, fromDateInput, personName, toDateInput } from './format'
 export function DealDialog({ open, onOpenChange, deal, contact, stages: stagesProp, onSaved }) {
   const me = useCurrentUser()
   const users = useAssignableUsers()
-  const [stages, setStages] = useState(stagesProp ?? [])
+  // Use the caller's stages once they have loaded; otherwise fetch our own.
+  // (Copying the prop into state would freeze it at the empty list callers start with.)
+  const [fetchedStages, setFetchedStages] = useState([])
+  const stages = stagesProp?.length ? stagesProp : fetchedStages
   const [contacts, setContacts] = useState([])
 
   useEffect(() => {
     if (!open) return
-    if (!stagesProp) api('/api/pipeline-stages').then(setStages).catch(() => {})
+    if (!stagesProp?.length) {
+      api('/api/pipeline-stages')
+        .then(setFetchedStages)
+        .catch((err) => toast.error(err.message || 'Could not load pipeline stages'))
+    }
     if (!contact) api('/api/contacts', { query: { pageSize: 200 } }).then(setContacts).catch(() => {})
   }, [open, stagesProp, contact])
 
