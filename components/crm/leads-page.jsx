@@ -54,10 +54,10 @@ export default function LeadsPage() {
     const id = toast.loading('Importing leads from Zoom…')
     try {
       const r = await api('/api/zoom/import', { method: 'POST', body: { days: 30 } })
-      const created = r.calls.created + (r.meetings.created ?? 0)
+      const created = r.calls.created + (r.sms.created ?? 0) + (r.meetings.created ?? 0)
       toast.success(`Imported ${created} new lead(s) from Zoom`, {
         id,
-        description: r.meetings.error ? `Calls done. Meetings skipped: ${r.meetings.error}` : undefined,
+        description: [r.sms.error && `SMS skipped: ${r.sms.error}`, r.meetings.error && `Meetings skipped: ${r.meetings.error}`].filter(Boolean).join(' ') || undefined,
       })
       reload()
     } catch (err) {
@@ -111,7 +111,7 @@ export default function LeadsPage() {
         actions={
           <>
             {me && me.role !== 'SALES_REP' && (
-              <Button variant="outline" onClick={importFromZoom} disabled={zoomImporting} title="Create leads from Zoom calls and meetings">
+              <Button variant="outline" onClick={importFromZoom} disabled={zoomImporting} title="Create leads from Zoom calls, texts and meetings">
                 {zoomImporting ? <Loader2 className="animate-spin" /> : <Phone />} Import from Zoom
               </Button>
             )}

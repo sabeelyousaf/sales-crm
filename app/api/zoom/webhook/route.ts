@@ -1,14 +1,14 @@
 import { createHmac, timingSafeEqual } from 'crypto'
 import { after, NextResponse } from 'next/server'
 import { syncZoomCalls } from '@/lib/calls'
-import { createLeadsFromCalls, createLeadsFromMeetings, zoomUserEmail } from '@/lib/zoom-leads'
+import { createLeadsFromCalls, createLeadsFromMeetings, createLeadsFromSms, zoomUserEmail } from '@/lib/zoom-leads'
 
 export const maxDuration = 300
 
 /**
  * Zoom event webhook (Zoom Marketplace > your app > Feature > Event Subscriptions).
  * Endpoint URL: https://<your-domain>/api/zoom/webhook
- * Events: Phone "Call log completed" (caller/callee) and Meeting "End Meeting".
+ * Events: Phone "Call log completed" (caller/callee), Phone "SMS received" and Meeting "End Meeting".
  * Every request is checked against ZOOM_WEBHOOK_SECRET_TOKEN.
  */
 const sign = (secret: string, message: string) => createHmac('sha256', secret).update(message).digest('hex')
@@ -54,6 +54,14 @@ export async function POST(request: Request) {
         await createLeadsFromCalls()
       } catch (err) {
         console.error('[zoom webhook] phone sync failed', err)
+      }
+    })
+  } else if (name.startsWith('phone.sms_') && /received/.test(name)) {
+    after(async () => {
+      try {
+        await createLeadsFromSms({ days: 1 })
+      } catch (err) {
+        console.error('[zoom webhook] sms import failed', err)
       }
     })
   } else if (name === 'meeting.ended' && object.uuid) {

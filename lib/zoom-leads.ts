@@ -11,6 +11,7 @@
 import { prisma } from './db'
 import { normalizePhone } from './phone'
 import { zoomGet, zoomList } from './zoom'
+import { inboundSmsNumbers } from './zoom-sms'
 
 const CONNECTED = ['connected', 'answered']
 const DAY = 86_400_000
@@ -101,6 +102,28 @@ export async function createLeadsFromCalls({ dryRun = false } = {}) {
   }
   const created = await createLeads(candidates, dryRun)
   return { numbers: byNumber.size, candidates: candidates.length, created }
+}
+
+/**
+ * Leads from people who texted a company number in the last `days` days.
+ * Same key as calls ("zoom-phone:<10 digits>"), so a number becomes one lead
+ * whether it called, texted or both.
+ */
+export async function createLeadsFromSms({ days = 30, dryRun = false } = {}) {
+  const numbers = await inboundSmsNumbers(days)
+  const [{ phones }, fallback, seen] = await Promise.all([
+    existingPhonesAndEmails(),
+    fallbackOwnerId(),
+    alreadyImported([...numbers.keys()].map((n) => `zoom-phone:${n}`)),
+  ])
+  const candidates: Candidate[] = []
+  for (const [num, digits] of numbers) {
+    const key = `zoom-phone:${num}`
+    if (phones.has(num) || seen.has(key)) continue
+    candidates.push({ key, name: `Zoom SMS +${digits}`, phone: `+${digits}`, source: 'Zoom SMS', ownerId: fallback })
+  }
+  const created = await createLeads(candidates, dryRun)
+  return { numbers: numbers.size, candidates: candidates.length, created }
 }
 
 /** Zoom report UUIDs starting with "/" or containing "//" must be encoded twice. */

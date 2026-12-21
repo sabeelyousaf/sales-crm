@@ -1,0 +1,193 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { Loader2, MessageSquare, Paperclip, RefreshCw, Send } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { api } from '@/lib/api-client'
+import { cn } from '@/lib/utils'
+import { InfoCard } from './detail-layout'
+import { NativeSelect } from './controls'
+import { RowsSkeleton } from './skeletons'
+import { formatDateTime } from './format'
+
+const MAX = 500
+
+function dayLabel(iso) {
+  const d = new Date(iso)
+  const today = new Date()
+  const yesterday = new Date(Date.now() - 86_400_000)
+  if (d.toDateString() === today.toDateString()) return 'Today'
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday'
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
+}
+
+const time = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+
+/** Zoom Phone SMS with this record's phone number. link: { leadId } | { contactId } | { dealId } */
+export default function SmsPanel({ link }) {
+  const key = JSON.stringify(link)
+  const [state, setState] = useState({ loading: true, error: null, messages: [], senders: [], hasPhone: true, zoomConfigured: true })
+  const [from, setFrom] = useState('')
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const scrollRef = useRef(null)
+
+  const load = useCallback(async () => {
+    try {
+      const data = await api('/api/sms', { query: JSON.parse(key) })
+      setState({ loading: false, error: null, hasPhone: true, ...data })
+      setFrom((f) => f || data.defaultFrom || '')
+    } catch (err) {
+      setState((s) => ({ ...s, loading: false, error: err.message || 'Could not load messages' }))
+    }
+  }, [key])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  // Keep the newest message in view
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [state.messages])
+
+  const refresh = async () => {
+    setRefreshing(true)
+    await load()
+    setRefreshing(false)
+  }
+
+  const send = async (e) => {
+    e.preventDefault()
+    if (!text.trim() || !from) return
+    setSending(true)
+    try {
+      const r = await api('/api/sms', { method: 'POST', body: { ...JSON.parse(key), from, message: text } })
+      // Show it straight away; Zoom's history catches up on the next refresh
+      setState((s) => ({
+        ...s,
+        messages: [
+          ...s.messages,
+          { id: r.message_id || `local-${Date.now()}`, direction: 'out', body: text.trim(), at: r.date_time || new Date().toISOString(), companyNumber: from, senderName: 'You', status: 'sent', attachments: 0 },
+        ],
+      }))
+      setText('')
+      toast.success('SMS sent')
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const canSend = state.zoomConfigured && state.hasPhone && state.senders.length > 0
+
+  let lastDay = null
+  return (
+    <InfoCard
+      title={`Text messages${state.messages.length ? ` (${state.messages.length})` : ''}`}
+      action={
+        state.hasPhone &&
+        state.zoomConfigured && (
+          <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing || state.loading} title="Check Zoom for new messages">
+            <RefreshCw className={cn(refreshing && 'animate-spin')} /> Refresh
+          </Button>
+        )
+      }
+    >
+      {state.loading ? (
+        <RowsSkeleton rows={3} className="mt-2" />
+      ) : state.error ? (
+        <p className="text-muted-foreground py-4 text-sm">Couldn&apos;t load messages: {state.error}</p>
+      ) : !state.zoomConfigured ? (
+        <p className="text-muted-foreground py-4 text-sm">Zoom isn&apos;t connected. Add the ZOOM_* settings to text from here.</p>
+      ) : !state.hasPhone ? (
+        <p className="text-muted-foreground py-4 text-sm">Add a phone number to text this person.</p>
+      ) : (
+        <>
+          <div ref={scrollRef} className="bg-muted/30 mt-2 max-h-96 overflow-y-auto rounded-md border p-3">
+            {state.messages.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-6 text-center">
+                <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
+                  <MessageSquare className="size-5" />
+                </span>
+                <p className="text-muted-foreground text-sm">No texts with this number in the last 90 days.</p>
+              </div>
+            ) : (
+              <ol className="space-y-2">
+                {state.messages.map((m) => {
+                  const day = dayLabel(m.at)
+                  const showDay = day !== lastDay
+                  lastDay = day
+                  const out = m.direction === 'out'
+                  return (
+                    <li key={m.id}>
+                      {showDay && <p className="text-muted-foreground my-2 text-center text-[11px] font-medium">{day}</p>}
+                      <div className={cn('flex', out ? 'justify-end' : 'justify-start')}>
+                        <div
+                          className={cn(
+                            'max-w-[80%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words',
+                            out ? 'rounded-br-sm bg-[#2f4058] text-white dark:bg-[#4f7489]' : 'bg-card rounded-bl-sm border',
+                          )}
+                          title={formatDateTime(m.at)}
+                        >
+                          {m.body}
+                          {m.attachments > 0 && (
+                            <span className={cn('mt-1 flex items-center gap-1 text-xs', out ? 'text-white/75' : 'text-muted-foreground')}>
+                              <Paperclip className="size-3" /> {m.attachments} attachment{m.attachments > 1 ? 's' : ''} (open in Zoom)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className={cn('text-muted-foreground mt-0.5 px-1 text-[11px]', out ? 'text-right' : 'text-left')}>
+                        {time(m.at)}
+                        {out && m.senderName ? ` · ${m.senderName}` : ''}
+                        {out && m.status && m.status !== 'sent' && m.status !== 'delivered' ? ` · ${m.status}` : ''}
+                      </p>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+          </div>
+
+          {canSend ? (
+            <form onSubmit={send} className="mt-3 space-y-2">
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value.slice(0, MAX))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(e)
+                }}
+                rows={2}
+                placeholder="Write a text message…"
+                aria-label="Message"
+                className="border-input dark:bg-input/30 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 w-full resize-y rounded-md border bg-white px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <NativeSelect className="h-8 min-w-0 flex-1 text-xs sm:max-w-72" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Send from">
+                  {state.senders.map((s) => (
+                    <option key={s.number} value={s.number}>
+                      From {s.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <span className={cn('text-muted-foreground ml-auto text-xs tabular-nums', text.length > MAX - 40 && 'text-amber-600')}>
+                  {text.length}/{MAX}
+                </span>
+                <Button type="submit" size="sm" disabled={sending || !text.trim() || !from}>
+                  {sending ? <Loader2 className="animate-spin" /> : <Send />} Send
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <p className="text-muted-foreground mt-2 text-xs">No company number is set up to send SMS in Zoom.</p>
+          )}
+        </>
+      )}
+    </InfoCard>
+  )
+}

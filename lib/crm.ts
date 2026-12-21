@@ -9,7 +9,7 @@ export const ROLE_LABELS: Record<AppRole, string> = {
 }
 
 export const LEAD_STATUSES = ['New', 'Contacted', 'Qualified', 'Unqualified', 'Converted'] as const
-export const LEAD_SOURCES = ['Website', 'Referral', 'Cold Call', 'Email Campaign', 'Social Media', 'Event', 'Zoom Phone', 'Zoom Meeting', 'Other'] as const
+export const LEAD_SOURCES = ['Website', 'Referral', 'Cold Call', 'Email Campaign', 'Social Media', 'Event', 'Zoom Phone', 'Zoom SMS', 'Zoom Meeting', 'Other'] as const
 
 export const TASK_TYPES = ['Follow-up', 'Call', 'Email', 'Meeting', 'Other'] as const
 export const TASK_PRIORITIES = ['low', 'medium', 'high'] as const

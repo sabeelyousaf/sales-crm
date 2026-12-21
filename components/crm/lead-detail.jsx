@@ -24,6 +24,7 @@ import { formatMoney } from '@/lib/crm'
 import { cn } from '@/lib/utils'
 import ActivityPanel from './activity-panel'
 import CallsPanel from './calls-panel'
+import SmsPanel from './sms-panel'
 import FormDialog from './form-dialog'
 import { ConfirmDialog, ErrorBlock, Pill } from './controls'
 import { DetailSkeleton } from './skeletons'
@@ -177,6 +178,7 @@ export default function LeadDetail({ id }) {
         <div className="lg:col-span-2">
           <div className="space-y-4">
             <CallsPanel link={{ leadId: lead.id }} phone={lead.phone} />
+            <SmsPanel link={{ leadId: lead.id }} />
             <ActivityPanel link={{ leadId: lead.id }} stacked />
           </div>
         </div>

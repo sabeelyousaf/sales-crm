@@ -10,6 +10,7 @@ import { api } from '@/lib/api-client'
 import { formatMoney } from '@/lib/crm'
 import ActivityPanel from './activity-panel'
 import CallsPanel from './calls-panel'
+import SmsPanel from './sms-panel'
 import FormDialog from './form-dialog'
 import { ConfirmDialog, ErrorBlock, Pill } from './controls'
 import { DetailSkeleton } from './skeletons'
@@ -118,6 +119,8 @@ export default function ContactDetail({ id }) {
           </InfoCard>
 
           <CallsPanel link={{ contactId: contact.id }} phone={contact.phone} />
+
+          <SmsPanel link={{ contactId: contact.id }} />
 
           <ActivityPanel link={{ contactId: contact.id }} stacked />
         </div>
