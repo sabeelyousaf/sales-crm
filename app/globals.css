@@ -158,6 +158,19 @@
   button {
     @apply cursor-pointer;
   }
+  /* Native dropdowns: let the browser draw dark controls in dark mode, and give
+     the option list a solid surface instead of the select's see-through fill */
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
+  select option,
+  select optgroup {
+    background-color: var(--card);
+    color: var(--card-foreground);
+  }
   a {
     @apply cursor-pointer;
   }
