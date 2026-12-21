@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Loader2, Pause, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Play, RefreshCw } from 'lucide-react'
+import { Copy, FileText, Loader2, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Play, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api-client'
 import { authFetch } from '@/lib/client-auth'
@@ -24,38 +24,149 @@ function formatDuration(sec) {
   return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-/** Fetches a recording with the session token and plays it in an <audio> element. */
-function RecordingPlayer({ callId }) {
-  const [state, setState] = useState('idle') // idle | loading | ready
-  const [src, setSrc] = useState(null)
+function clock(sec) {
+  const s = Math.max(0, Math.floor(sec))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/**
+ * Recording player + Zoom transcript for one call. The audio is fetched with the
+ * session token; clicking a transcript line jumps the audio to that moment and
+ * the line being spoken is highlighted while it plays.
+ */
+function CallMedia({ callId }) {
   const audioRef = useRef(null)
+  const pendingSeek = useRef(null)
+  const [audio, setAudio] = useState({ state: 'idle', src: null }) // idle | loading | ready
+  const [transcript, setTranscript] = useState({ state: 'idle', segments: [], error: null, open: false })
+  const [now, setNow] = useState(0)
 
-  useEffect(() => () => src && URL.revokeObjectURL(src), [src])
+  useEffect(() => () => audio.src && URL.revokeObjectURL(audio.src), [audio.src])
 
-  const load = async () => {
-    setState('loading')
+  const loadAudio = async () => {
+    if (audio.state !== 'idle') return
+    setAudio({ state: 'loading', src: null })
     try {
       const res = await authFetch(`/api/calls/${callId}/recording`)
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
         throw new Error(body.message || `Could not load recording (${res.status})`)
       }
-      setSrc(URL.createObjectURL(await res.blob()))
-      setState('ready')
+      setAudio({ state: 'ready', src: URL.createObjectURL(await res.blob()) })
     } catch (err) {
       toast.error(err.message)
-      setState('idle')
+      setAudio({ state: 'idle', src: null })
     }
   }
 
-  if (state === 'ready') {
-    // eslint-disable-next-line jsx-a11y/media-has-caption
-    return <audio ref={audioRef} src={src} controls autoPlay className="mt-2 h-9 w-full" />
+  const toggleTranscript = async () => {
+    if (transcript.state === 'ready' || transcript.state === 'error') {
+      setTranscript((t) => ({ ...t, open: !t.open }))
+      return
+    }
+    setTranscript({ state: 'loading', segments: [], error: null, open: true })
+    try {
+      const data = await api(`/api/calls/${callId}/transcript`)
+      setTranscript({ state: 'ready', segments: data.segments, error: null, open: true })
+    } catch (err) {
+      setTranscript({ state: 'error', segments: [], error: err.message, open: true })
+    }
   }
+
+  const seek = (sec) => {
+    const el = audioRef.current
+    if (el) {
+      el.currentTime = sec
+      el.play().catch(() => {})
+    } else {
+      pendingSeek.current = sec
+      loadAudio()
+    }
+  }
+
+  const copy = async () => {
+    const text = transcript.segments.map((s) => `[${clock(s.start)}] ${s.speaker}: ${s.text}`).join('\n')
+    await navigator.clipboard.writeText(text).then(() => toast.success('Transcript copied'), () => toast.error('Could not copy'))
+  }
+
   return (
-    <Button variant="outline" size="sm" onClick={load} disabled={state === 'loading'}>
-      {state === 'loading' ? <Loader2 className="animate-spin" /> : <Play />} Recording
-    </Button>
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {audio.state !== 'ready' && (
+          <Button variant="outline" size="sm" onClick={loadAudio} disabled={audio.state === 'loading'}>
+            {audio.state === 'loading' ? <Loader2 className="animate-spin" /> : <Play />} Recording
+          </Button>
+        )}
+        <Button variant="outline" size="sm" onClick={toggleTranscript} disabled={transcript.state === 'loading'} aria-expanded={transcript.open}>
+          {transcript.state === 'loading' ? <Loader2 className="animate-spin" /> : <FileText />}
+          {transcript.open && transcript.state !== 'loading' ? 'Hide transcript' : 'Transcript'}
+        </Button>
+      </div>
+
+      {audio.state === 'ready' && (
+        // eslint-disable-next-line jsx-a11y/media-has-caption
+        <audio
+          ref={audioRef}
+          src={audio.src}
+          controls
+          autoPlay
+          className="h-9 w-full"
+          onLoadedMetadata={(e) => {
+            if (pendingSeek.current != null) {
+              e.currentTarget.currentTime = pendingSeek.current
+              pendingSeek.current = null
+            }
+          }}
+          onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
+        />
+      )}
+
+      {transcript.open && (
+        <div className="bg-muted/40 rounded-md border">
+          {transcript.state === 'loading' ? (
+            <RowsSkeleton rows={3} className="p-3" />
+          ) : transcript.state === 'error' ? (
+            <p className="text-muted-foreground p-3 text-sm">{transcript.error}</p>
+          ) : transcript.segments.length === 0 ? (
+            <p className="text-muted-foreground p-3 text-sm">The transcript is empty.</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between border-b px-3 py-1.5">
+                <span className="text-muted-foreground text-xs">Transcript by Zoom · click a line to play from there</span>
+                <Button variant="ghost" size="sm" className="h-7" onClick={copy}>
+                  <Copy /> Copy
+                </Button>
+              </div>
+              <ol className="max-h-80 space-y-0.5 overflow-y-auto p-2">
+                {transcript.segments.map((s, i) => {
+                  const active = audio.state === 'ready' && now >= s.start && now < (transcript.segments[i + 1]?.start ?? s.end + 1)
+                  return (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        onClick={() => seek(s.start)}
+                        className={cn(
+                          'hover:bg-background flex w-full gap-3 rounded px-2 py-1.5 text-left text-sm transition-colors',
+                          active && 'bg-[#dde8ee] dark:bg-[#6f97ab]/20',
+                        )}
+                      >
+                        <span className="text-muted-foreground w-10 shrink-0 pt-px font-mono text-xs tabular-nums">{clock(s.start)}</span>
+                        <span className="min-w-0">
+                          <span className={cn('mr-1.5 font-semibold', s.customer ? 'text-emerald-700 dark:text-emerald-300' : 'text-[#2f4058] dark:text-[#a9c4d2]')}>
+                            {s.speaker}:
+                          </span>
+                          {s.text}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ol>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -93,11 +204,7 @@ function CallRow({ call }) {
             {who ? ` · ${outbound ? 'by' : 'answered by'} ${who}` : ''}
             {` · ${outbound ? call.toNumber || '' : call.fromNumber || ''}`}
           </p>
-          {call.recordingId && (
-            <div className="mt-2">
-              <RecordingPlayer callId={call.id} />
-            </div>
-          )}
+          {call.recordingId && <CallMedia callId={call.id} />}
         </div>
       </div>
     </li>
