@@ -1,9 +1,11 @@
 import { prisma } from '@/lib/db'
 import { failJson, okJson } from '@/lib/api-response'
+import { syncZoomCallsIfStale } from '@/lib/calls'
 
 /**
  * Daily job (see vercel.json): reminds assignees about open tasks that are due
  * today or overdue. Each task is reminded once per due date (Task.remindedAt).
+ * Also syncs Zoom Phone call history.
  * When CRON_SECRET is set the caller must send `Authorization: Bearer <secret>`.
  */
 export async function GET(request: Request) {
@@ -34,5 +36,7 @@ export async function GET(request: Request) {
       prisma.task.updateMany({ where: { id: { in: tasks.map((t) => t.id) } }, data: { remindedAt: now } }),
     ])
   }
+  // Also keep Zoom Phone calls current (no-op when Zoom is not configured)
+  await syncZoomCallsIfStale(60 * 60_000)
   return okJson(request, { reminded: tasks.length })
 }

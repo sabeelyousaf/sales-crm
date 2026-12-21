@@ -17,6 +17,7 @@ import { api } from '@/lib/api-client'
 import { ROLE_LABELS } from '@/lib/crm'
 import { timeAgo } from '@/components/crm/format'
 import { ShellSkeleton } from '@/components/crm/skeletons'
+import { ZoomPhoneButton, ZoomPhoneProvider } from '@/components/crm/zoom-phone'
 
 export default function AppShell({ children }) {
   const router = useRouter()
@@ -85,6 +86,7 @@ export default function AppShell({ children }) {
   }
 
   return (
+    <ZoomPhoneProvider>
     <div className="bg-background flex h-screen overflow-hidden">
       <Sidebar activeNavId={activeNavId} role={user.role} open={sidebarOpen} onNavigate={() => setSidebarOpen(false)} />
       {sidebarOpen && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSidebarOpen(false)} />}
@@ -96,6 +98,7 @@ export default function AppShell({ children }) {
           </Button>
           <h1 className="truncate text-lg font-bold">{nav?.label ?? (activeNavId === 'profile' ? 'Profile & security' : 'Insurance CareRCM')}</h1>
           <div className="ml-auto flex items-center gap-1">
+            <ZoomPhoneButton />
             <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle color theme">
               {isDark ? <Sun className="size-5" /> : <Moon className="size-5" />}
             </Button>
@@ -172,5 +175,6 @@ export default function AppShell({ children }) {
         </main>
       </div>
     </div>
+    </ZoomPhoneProvider>
   )
 }

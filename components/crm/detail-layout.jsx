@@ -5,6 +5,7 @@ import { ArrowLeft, Mail, Phone, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
+import { useZoomPhone } from './zoom-phone'
 
 export function DetailHeader({ backHref, backLabel, title, subtitle, badges, actions }) {
   return (
@@ -99,8 +100,9 @@ export function RecordHeader({ avatar, title, badges, meta = [], actions, childr
   )
 }
 
-/** Email / Call buttons, shown only for the details that exist. */
+/** Email / Call buttons, shown only for the details that exist. Calls go through Zoom Phone when it is enabled. */
 export function ContactButtons({ email, phone }) {
+  const zoom = useZoomPhone()
   return (
     <>
       {email && (
@@ -110,7 +112,12 @@ export function ContactButtons({ email, phone }) {
           </a>
         </Button>
       )}
-      {phone && (
+      {phone && zoom.enabled && (
+        <Button variant="outline" onClick={() => zoom.call(phone)}>
+          <Phone /> Call
+        </Button>
+      )}
+      {phone && !zoom.enabled && (
         <Button variant="outline" asChild>
           <a href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
             <Phone /> Call

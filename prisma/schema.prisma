@@ -39,6 +39,7 @@ model User {
   notes         Note[]
   stageChanges  DealStageHistory[]
   notifications Notification[]
+  calls         Call[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -239,4 +240,40 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+/// A phone call synced from Zoom Phone (call history API) or logged by the
+/// embedded Zoom phone. Matched to leads/contacts by phone number at read time.
+model Call {
+  id             Int      @id @default(autoincrement())
+  zoomCallId     String   @unique
+  direction      String // inbound | outbound
+  result         String?
+  fromNumber     String?
+  fromName       String?
+  toNumber       String?
+  toName         String?
+  /// Last 10 digits of the other party's number, used to match leads/contacts
+  externalNumber String?
+  startedAt      DateTime
+  duration       Int      @default(0) // seconds
+  recordingId    String?
+  recordingUrl   String?
+  /// CRM user who made/took the call (matched by Zoom email), if known
+  userId         Int?
+  user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  source         String   @default("zoom_sync") // zoom_sync | zoom_embed
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([externalNumber])
+  @@index([startedAt])
+  @@index([userId])
+}
+
+/// Small key/value store for app state (e.g. last Zoom sync time).
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }

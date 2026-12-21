@@ -23,6 +23,7 @@ import { api } from '@/lib/api-client'
 import { formatMoney } from '@/lib/crm'
 import { cn } from '@/lib/utils'
 import ActivityPanel from './activity-panel'
+import CallsPanel from './calls-panel'
 import FormDialog from './form-dialog'
 import { ConfirmDialog, ErrorBlock, Pill } from './controls'
 import { DetailSkeleton } from './skeletons'
@@ -174,7 +175,10 @@ export default function LeadDetail({ id }) {
       {/* Body */}
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <ActivityPanel link={{ leadId: lead.id }} stacked />
+          <div className="space-y-4">
+            <CallsPanel link={{ leadId: lead.id }} phone={lead.phone} />
+            <ActivityPanel link={{ leadId: lead.id }} stacked />
+          </div>
         </div>
 
         <div className="space-y-4">

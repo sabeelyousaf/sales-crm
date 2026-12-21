@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api-client'
 import { formatMoney } from '@/lib/crm'
 import ActivityPanel from './activity-panel'
+import CallsPanel from './calls-panel'
 import FormDialog from './form-dialog'
 import { ConfirmDialog, ErrorBlock, Pill } from './controls'
 import { DetailSkeleton } from './skeletons'
@@ -115,6 +116,8 @@ export default function ContactDetail({ id }) {
               </div>
             )}
           </InfoCard>
+
+          <CallsPanel link={{ contactId: contact.id }} phone={contact.phone} />
 
           <ActivityPanel link={{ contactId: contact.id }} stacked />
         </div>
