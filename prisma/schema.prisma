@@ -277,3 +277,11 @@ model AppSetting {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// Records Zoom people already turned into leads ("zoom-phone:<10 digits>",
+/// "zoom-meeting:<email>"), so each is imported once and a deleted lead is not re-created.
+model ImportedKey {
+  key       String   @id
+  leadId    Int?
+  createdAt DateTime @default(now())
+}

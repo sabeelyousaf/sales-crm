@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Loader2, Plus, Upload, UserCheck, UserPlus, X } from 'lucide-react'
+import { Loader2, Phone, Plus, Upload, UserCheck, UserPlus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -46,6 +46,26 @@ export default function LeadsPage() {
   const [assignTo, setAssignTo] = useState('')
   const [assigning, setAssigning] = useState(false)
   const canAssign = me?.role !== 'SALES_REP' && users.length > 1
+  const [zoomImporting, setZoomImporting] = useState(false)
+
+  // Pulls Zoom calls and meetings and creates leads for new people
+  const importFromZoom = async () => {
+    setZoomImporting(true)
+    const id = toast.loading('Importing leads from Zoom…')
+    try {
+      const r = await api('/api/zoom/import', { method: 'POST', body: { days: 30 } })
+      const created = r.calls.created + (r.meetings.created ?? 0)
+      toast.success(`Imported ${created} new lead(s) from Zoom`, {
+        id,
+        description: r.meetings.error ? `Calls done. Meetings skipped: ${r.meetings.error}` : undefined,
+      })
+      reload()
+    } catch (err) {
+      toast.error(err.message, { id })
+    } finally {
+      setZoomImporting(false)
+    }
+  }
 
   // Links such as /leads?ownerId=3&status=New (from a member's activity page) pre-set the filters
   useEffect(() => {
@@ -90,6 +110,11 @@ export default function LeadsPage() {
       <PageToolbar
         actions={
           <>
+            {me && me.role !== 'SALES_REP' && (
+              <Button variant="outline" onClick={importFromZoom} disabled={zoomImporting} title="Create leads from Zoom calls and meetings">
+                {zoomImporting ? <Loader2 className="animate-spin" /> : <Phone />} Import from Zoom
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setImportOpen(true)}>
               <Upload /> Import
             </Button>
