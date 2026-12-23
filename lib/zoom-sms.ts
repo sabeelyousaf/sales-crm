@@ -29,13 +29,23 @@ export type SmsMessage = {
   attachments: number
 }
 
-/** Company numbers that can send SMS (10DLC-registered, assigned), cached for 10 minutes. */
+/**
+ * Company numbers the CRM can send from, cached for 10 minutes.
+ * A Server-to-Server app sends as the Zoom account owner, and Zoom refuses
+ * ("does not belong to the current user") texts from anyone else's number, so
+ * only the owner's 10DLC-registered numbers are offered. Sending as each rep
+ * would need a user-managed OAuth app.
+ */
 let numbersCache: { at: number; list: { number: string; label: string; ownerId: string | null }[] } | null = null
 export async function smsSenderNumbers() {
   if (numbersCache && Date.now() - numbersCache.at < 10 * 60_000) return numbersCache.list
-  const nums = await zoomList<any>('/phone/numbers', 'phone_numbers', { type: 'assigned' })
+  const [nums, users] = await Promise.all([
+    zoomList<any>('/phone/numbers', 'phone_numbers', { type: 'assigned' }),
+    zoomList<any>('/users', 'users', { status: 'active' }),
+  ])
+  const owner = users.find((u) => u.role_id === '0' || /owner/i.test(u.role_name || ''))
   const list = nums
-    .filter((n) => n.campaign && n.assignee && n.status !== 'pending')
+    .filter((n) => n.campaign && n.assignee && n.status !== 'pending' && (!owner || n.assignee.id === owner.id))
     .map((n) => ({
       number: String(n.number).replace(/\D/g, ''),
       label: `${n.number}${n.assignee?.name ? ` · ${n.assignee.name}` : ''}`,
@@ -100,11 +110,19 @@ export async function sendSms({ from, to, message }: { from: string; to: string;
   if (text.length > 500) throw new HttpError(400, 'Messages can be at most 500 characters', 'VALIDATION_ERROR')
   const sender = (await smsSenderNumbers()).find((n) => n.number === String(from).replace(/\D/g, ''))
   if (!sender) throw new HttpError(400, 'That number cannot send SMS', 'VALIDATION_ERROR')
-  return zoomPost<{ message_id: string; session_id: string; date_time: string }>('/phone/sms/messages', {
-    sender: { phone_number: e164(sender.number), ...(sender.ownerId ? { user_id: sender.ownerId } : {}) },
-    to_members: [{ phone_number: e164(toDigits) }],
-    message: text,
-  })
+  try {
+    return await zoomPost<{ message_id: string; session_id: string; date_time: string }>('/phone/sms/messages', {
+      sender: { phone_number: e164(sender.number), ...(sender.ownerId ? { user_id: sender.ownerId } : {}) },
+      to_members: [{ phone_number: e164(toDigits) }],
+      message: text,
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/does not belong/i.test(msg)) {
+      throw new HttpError(400, `Zoom won't send from ${e164(sender.number)}: the CRM's Zoom app can only text from the Zoom account owner's number.`, 'ZOOM_SMS_SENDER')
+    }
+    throw err
+  }
 }
 
 /** External numbers that texted any company number in the last `days` days. */

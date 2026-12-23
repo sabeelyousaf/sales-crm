@@ -184,7 +184,7 @@ export default function SmsPanel({ link }) {
               </div>
             </form>
           ) : (
-            <p className="text-muted-foreground mt-2 text-xs">No company number is set up to send SMS in Zoom.</p>
+            <p className="text-muted-foreground mt-2 text-xs">No company number can send texts from the CRM. The Zoom account owner needs an SMS-enabled number.</p>
           )}
         </>
       )}

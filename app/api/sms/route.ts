@@ -40,7 +40,7 @@ export const GET = route(async ({ request, user }) => {
     hasPhone: true,
     messages,
     senders: senders.map(({ number, label }) => ({ number, label })),
-    defaultFrom: last?.companyNumber ?? senders[0]?.number ?? null,
+    defaultFrom: last?.companyNumber ?? senders[0]?.number ?? null, // senders are busiest-first
   })
 })
 
