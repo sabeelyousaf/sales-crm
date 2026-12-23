@@ -10,7 +10,7 @@ import {
   CalendarClock,
   CalendarPlus,
   Check,
-  Mail,
+  Hash, Mail,
   Megaphone,
   Pencil,
   Phone,
@@ -24,6 +24,7 @@ import { formatMoney } from '@/lib/crm'
 import { cn } from '@/lib/utils'
 import ActivityPanel from './activity-panel'
 import CallsPanel from './calls-panel'
+import { formatPhone } from '@/lib/phone'
 import SmsPanel from './sms-panel'
 import FormDialog from './form-dialog'
 import { ConfirmDialog, ErrorBlock, Pill } from './controls'
@@ -201,6 +202,9 @@ export default function LeadDetail({ id }) {
               </InfoRow>
               <InfoRow icon={Phone} label="Phone">
                 {lead.phone}
+              </InfoRow>
+              <InfoRow icon={Hash} label="Company number">
+                {formatPhone(lead.companyNumber)}
               </InfoRow>
               <InfoRow icon={Megaphone} label="Source">
                 {lead.source}

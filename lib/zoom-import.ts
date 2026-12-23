@@ -1,4 +1,5 @@
 import { syncZoomCalls } from './calls'
+import { syncZoomNumbers, tagLeadsFromCalls } from './numbers'
 import { createLeadsFromCalls, createLeadsFromMeetings, createLeadsFromSms } from './zoom-leads'
 
 /**
@@ -8,6 +9,10 @@ import { createLeadsFromCalls, createLeadsFromMeetings, createLeadsFromSms } fro
  */
 export async function runZoomImport({ days = 3, dryRun = false } = {}) {
   const sync = dryRun ? null : await syncZoomCalls(days)
+  if (!dryRun) {
+    await syncZoomNumbers().catch((err) => console.error('[zoom import] number sync failed', err))
+    await tagLeadsFromCalls()
+  }
   const calls = await createLeadsFromCalls({ dryRun })
   let sms: Awaited<ReturnType<typeof createLeadsFromSms>> | { error: string; created?: number }
   try {

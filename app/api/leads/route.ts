@@ -15,6 +15,7 @@ export const GET = route(async ({ request, user }) => {
   }
   if (sp.get('status')) where.status = sp.get('status')
   if (sp.get('source')) where.source = sp.get('source')
+  if (sp.get('number')) where.companyNumber = sp.get('number')
   // AND-ed with the scope so a rep cannot widen their view by passing another owner id
   if (sp.get('ownerId')) where.AND = [{ ownerId: Number(sp.get('ownerId')) }]
 

@@ -40,6 +40,8 @@ model User {
   stageChanges  DealStageHistory[]
   notifications Notification[]
   calls         Call[]
+  managedNumbers PhoneNumber[] @relation("NumberManager")
+  heldNumbers    PhoneNumber[] @relation("NumberUser")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -61,6 +63,9 @@ model Lead {
   ownerId Int
   owner   User @relation(fields: [ownerId], references: [id])
 
+  /// Company (Zoom) number the conversation started on, digits with country code
+  companyNumber String?
+
   convertedAt        DateTime?
   convertedContactId Int?
   convertedContact   Contact?  @relation(fields: [convertedContactId], references: [id], onDelete: SetNull)
@@ -75,6 +80,7 @@ model Lead {
 
   @@index([ownerId])
   @@index([status])
+  @@index([companyNumber])
 }
 
 model Contact {
@@ -284,4 +290,22 @@ model ImportedKey {
   key       String   @id
   leadId    Int?
   createdAt DateTime @default(now())
+}
+
+/// A company Zoom Phone number. An admin gives it to a sales manager, who may
+/// hand it to one of their reps. Leads on the number belong to whoever holds it
+/// (rep, else manager, else admin).
+model PhoneNumber {
+  id         Int      @id @default(autoincrement())
+  number     String   @unique // digits with country code
+  label      String? // Zoom assignee name
+  managerId  Int?
+  manager    User?    @relation("NumberManager", fields: [managerId], references: [id], onDelete: SetNull)
+  userId     Int?
+  user       User?    @relation("NumberUser", fields: [userId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([managerId])
+  @@index([userId])
 }

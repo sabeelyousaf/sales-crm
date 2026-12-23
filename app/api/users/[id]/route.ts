@@ -6,6 +6,7 @@ import { HttpError } from '@/lib/access'
 import { ROLES } from '@/lib/crm'
 import { audit } from '@/lib/audit'
 import { userSelect, assertValidManager } from '@/lib/users'
+import { releaseNumbers } from '@/lib/numbers'
 
 export const PATCH = route<{ id: string }>(async ({ request, user, params }) => {
   const id = parseId(params.id)
@@ -50,6 +51,10 @@ export const PATCH = route<{ id: string }>(async ({ request, user, params }) => 
   }
 
   const updated = await prisma.user.update({ where: { id }, data, select: userSelect })
+  // Company numbers (and their leads) don't stay with someone who moved, changed role or left
+  if ('role' in data || 'managerId' in data || data.isActive === false) {
+    await releaseNumbers(id, { keepAsManager: updated.isActive && updated.role === 'SALES_MANAGER' })
+  }
   await audit(user, 'update', 'User', id, `Updated ${target.email}${changes.length ? `: ${changes.join(', ')}` : ''}`)
   return okJson(request, updated, { message: 'User updated' })
 }, ['ADMIN'])

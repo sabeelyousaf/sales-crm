@@ -10,6 +10,7 @@
  */
 import { prisma } from './db'
 import { normalizePhone } from './phone'
+import { digitsOf, moveAdminLeadsToHolders, numberHolders } from './numbers'
 import { zoomGet, zoomList } from './zoom'
 import { inboundSmsNumbers } from './zoom-sms'
 
@@ -18,7 +19,7 @@ const DAY = 86_400_000
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 const isNumberLike = (s: string | null | undefined) => !s || /^[+\d\s().-]+$/.test(s)
 
-type Candidate = { key: string; name: string; phone?: string | null; email?: string | null; source: string; ownerId: number }
+type Candidate = { key: string; name: string; phone?: string | null; email?: string | null; source: string; ownerId: number; companyNumber?: string | null }
 
 async function fallbackOwnerId() {
   const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, orderBy: { id: 'asc' }, select: { id: true } })
@@ -57,7 +58,7 @@ async function createLeads(candidates: Candidate[], dryRun: boolean) {
     const wonKeys = new Set(won.map((w) => w.key))
     const data = chunk
       .filter((c) => wonKeys.has(c.key))
-      .map(({ name, phone, email, source, ownerId }) => ({ name, phone: phone ?? null, email: email ?? null, source, ownerId, status: 'New' }))
+      .map(({ name, phone, email, source, ownerId, companyNumber }) => ({ name, phone: phone ?? null, email: email ?? null, source, ownerId, companyNumber: companyNumber ?? null, status: 'New' }))
     if (data.length) created += (await prisma.lead.createMany({ data })).count
   }
   return created
@@ -79,26 +80,30 @@ export async function createLeadsFromCalls({ dryRun = false } = {}) {
     select: { externalNumber: true, direction: true, fromNumber: true, toNumber: true, fromName: true, toName: true, userId: true },
     orderBy: { startedAt: 'desc' }, // newest first: latest rep wins ownership
   })
-  const byNumber = new Map<string, { phone: string | null; name: string | null; userId: number | null }>()
+  const byNumber = new Map<string, { phone: string | null; name: string | null; userId: number | null; company: string | null }>()
   for (const c of calls) {
     const num = c.externalNumber!
     const other = c.direction === 'outbound' ? { phone: c.toNumber, name: c.toName } : { phone: c.fromNumber, name: c.fromName }
-    const cur = byNumber.get(num) ?? { phone: other.phone, name: null, userId: null }
+    const cur = byNumber.get(num) ?? { phone: other.phone, name: null, userId: null, company: null }
+    // Calls are newest first, so the last value kept is where the conversation started
+    const company = digitsOf(c.direction === 'outbound' ? c.fromNumber : c.toNumber)
+    if (company.length >= 11) cur.company = company
     if (!cur.name && !isNumberLike(other.name)) cur.name = other.name
     if (!cur.userId && c.userId) cur.userId = c.userId
     byNumber.set(num, cur)
   }
 
-  const [{ phones }, fallback, seen] = await Promise.all([
+  const [{ phones }, fallback, seen, holders] = await Promise.all([
     existingPhonesAndEmails(),
     fallbackOwnerId(),
     alreadyImported([...byNumber.keys()].map((n) => `zoom-phone:${n}`)),
+    numberHolders(),
   ])
   const candidates: Candidate[] = []
   for (const [num, v] of byNumber) {
     const key = `zoom-phone:${num}`
     if (phones.has(num) || seen.has(key)) continue
-    candidates.push({ key, name: v.name || `Zoom caller ${v.phone || num}`, phone: v.phone || num, source: 'Zoom Phone', ownerId: v.userId ?? fallback })
+    candidates.push({ key, name: v.name || `Zoom caller ${v.phone || num}`, phone: v.phone || num, source: 'Zoom Phone', companyNumber: v.company, ownerId: (v.company ? holders.get(v.company) : undefined) ?? v.userId ?? fallback })
   }
   const created = await createLeads(candidates, dryRun)
   return { numbers: byNumber.size, candidates: candidates.length, created }
@@ -111,19 +116,35 @@ export async function createLeadsFromCalls({ dryRun = false } = {}) {
  */
 export async function createLeadsFromSms({ days = 30, dryRun = false } = {}) {
   const numbers = await inboundSmsNumbers(days)
-  const [{ phones }, fallback, seen] = await Promise.all([
+  if (!dryRun) await tagLeadsFromSms(numbers)
+  const [{ phones }, fallback, seen, holders] = await Promise.all([
     existingPhonesAndEmails(),
     fallbackOwnerId(),
     alreadyImported([...numbers.keys()].map((n) => `zoom-phone:${n}`)),
+    numberHolders(),
   ])
   const candidates: Candidate[] = []
-  for (const [num, digits] of numbers) {
+  for (const [num, { digits, company }] of numbers) {
     const key = `zoom-phone:${num}`
     if (phones.has(num) || seen.has(key)) continue
-    candidates.push({ key, name: `Zoom SMS +${digits}`, phone: `+${digits}`, source: 'Zoom SMS', ownerId: fallback })
+    candidates.push({ key, name: `Zoom SMS +${digits}`, phone: `+${digits}`, source: 'Zoom SMS', companyNumber: company, ownerId: (company ? holders.get(company) : undefined) ?? fallback })
   }
   const created = await createLeads(candidates, dryRun)
   return { numbers: numbers.size, candidates: candidates.length, created }
+}
+
+/** Records the company number on leads that texted in but don't have one yet. */
+export async function tagLeadsFromSms(numbers: Map<string, { company: string | null }>) {
+  const leads = await prisma.lead.findMany({ where: { companyNumber: null, phone: { not: null } }, select: { id: true, phone: true } })
+  const byCompany = new Map<string, number[]>()
+  for (const l of leads) {
+    const company = numbers.get(normalizePhone(l.phone) ?? '')?.company
+    if (company) byCompany.set(company, [...(byCompany.get(company) ?? []), l.id])
+  }
+  for (const [companyNumber, ids] of byCompany) {
+    await prisma.lead.updateMany({ where: { id: { in: ids } }, data: { companyNumber } })
+  }
+  if (byCompany.size) await moveAdminLeadsToHolders()
 }
 
 /** Zoom report UUIDs starting with "/" or containing "//" must be encoded twice. */

@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import EmptyState from '@/components/empty-state'
 import { api } from '@/lib/api-client'
+import { formatPhone } from '@/lib/phone'
 import { LEAD_SOURCES, LEAD_STATUSES, formatMoney } from '@/lib/crm'
 import FormDialog, { userOptions } from './form-dialog'
 import ImportLeadsDialog from './import-leads-dialog'
@@ -37,7 +38,7 @@ export default function LeadsPage() {
   const router = useRouter()
   const me = useCurrentUser()
   const users = useAssignableUsers()
-  const [filters, setFilters] = useState({ search: '', status: 'all', source: 'all', ownerId: 'all', page: 1 })
+  const [filters, setFilters] = useState({ search: '', status: 'all', source: 'all', ownerId: 'all', number: 'all', page: 1 })
   const set = (patch) => setFilters((f) => ({ ...f, page: 1, ...patch }))
   const { items, total, loading, error, reload } = useList('/api/leads', { pageSize: PAGE_SIZE, ...filters })
   const [open, setOpen] = useState(false)
@@ -47,6 +48,14 @@ export default function LeadsPage() {
   const [assigning, setAssigning] = useState(false)
   const canAssign = me?.role !== 'SALES_REP' && users.length > 1
   const [zoomImporting, setZoomImporting] = useState(false)
+  const [numbers, setNumbers] = useState([])
+
+  // Company numbers this user can filter by (their own / their team's)
+  useEffect(() => {
+    api('/api/numbers')
+      .then((d) => setNumbers(d.numbers))
+      .catch(() => {})
+  }, [])
 
   // Pulls Zoom calls and meetings and creates leads for new people
   const importFromZoom = async () => {
@@ -71,7 +80,7 @@ export default function LeadsPage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search)
     const patch = {}
-    for (const key of ['search', 'status', 'source', 'ownerId']) if (sp.get(key)) patch[key] = sp.get(key)
+    for (const key of ['search', 'status', 'source', 'ownerId', 'number']) if (sp.get(key)) patch[key] = sp.get(key)
     if (Object.keys(patch).length) set(patch)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -103,7 +112,7 @@ export default function LeadsPage() {
       setAssigning(false)
     }
   }
-  const filtered = filters.search || filters.status !== 'all' || filters.source !== 'all' || filters.ownerId !== 'all'
+  const filtered = filters.search || filters.status !== 'all' || filters.source !== 'all' || filters.ownerId !== 'all' || filters.number !== 'all'
 
   return (
     <>
@@ -137,6 +146,17 @@ export default function LeadsPage() {
             <option key={s}>{s}</option>
           ))}
         </NativeSelect>
+        {numbers.length > 0 && (
+          <NativeSelect className="sm:w-56" value={filters.number} onChange={(e) => set({ number: e.target.value })} aria-label="Filter by company number">
+            <option value="all">All company numbers</option>
+            {numbers.map((n) => (
+              <option key={n.number} value={n.number}>
+                {formatPhone(n.number)}
+                {n.label ? ` · ${n.label}` : ''}
+              </option>
+            ))}
+          </NativeSelect>
+        )}
         {users.length > 1 && (
           <NativeSelect className="sm:w-44" value={filters.ownerId} onChange={(e) => set({ ownerId: e.target.value })} aria-label="Filter by owner">
             <option value="all">All owners</option>
@@ -230,7 +250,10 @@ export default function LeadsPage() {
                     <p>{lead.email || '—'}</p>
                     {lead.phone && <p>{lead.phone}</p>}
                   </TableCell>
-                  <TableCell>{lead.source || '—'}</TableCell>
+                  <TableCell>
+                    {lead.source || '—'}
+                    {lead.companyNumber && <span className="text-muted-foreground block text-xs whitespace-nowrap">on {formatPhone(lead.companyNumber)}</span>}
+                  </TableCell>
                   <TableCell>
                     <Pill value={lead.status} />
                   </TableCell>

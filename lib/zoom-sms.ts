@@ -148,9 +148,12 @@ export async function sendSms({ from, to, message }: { from: string; to: string;
   }
 }
 
-/** External numbers that texted any company number in the last `days` days. */
+/**
+ * External numbers that texted any company number in the last `days` days, with
+ * the company number of their oldest conversation.
+ */
 export async function inboundSmsNumbers(days = 30) {
-  const out = new Map<string, string>() // 10-digit key → full digits
+  const out = new Map<string, { digits: string; company: string | null; at: string }>() // 10-digit key
   for (let end = Date.now(), start = end - days * DAY; end > start; end -= 30 * DAY) {
     const list = await zoomList<any>('/phone/sms/sessions', 'sms_sessions', {
       session_type: 'all',
@@ -159,10 +162,15 @@ export async function inboundSmsNumbers(days = 30) {
       to: ymd(new Date(end)),
     }, 20000)
     for (const s of list) {
+      const owner = (s.participants ?? []).find((p: any) => p.is_session_owner)
+      const company = String(owner?.phone_number ?? '').replace(/\D/g, '') || null
+      const at = String(s.last_access_time ?? '')
       for (const p of s.participants ?? []) {
         if (p.is_session_owner || !p.phone_number) continue
         const d = String(p.phone_number).replace(/\D/g, '')
-        if (d.length >= 10) out.set(d.slice(-10), d)
+        if (d.length < 10) continue
+        const cur = out.get(d.slice(-10))
+        if (!cur || at < cur.at) out.set(d.slice(-10), { digits: d, company, at })
       }
     }
   }

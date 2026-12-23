@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { LayoutDashboard, UserPlus, Contact, KanbanSquare, CheckSquare, Users, ScrollText } from 'lucide-react'
+import { LayoutDashboard, UserPlus, Contact, KanbanSquare, CheckSquare, Users, ScrollText, Hash } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export const NAV_ITEMS = [
@@ -10,6 +10,7 @@ export const NAV_ITEMS = [
   { id: 'contacts', label: 'Contacts', href: '/contacts', icon: Contact },
   { id: 'deals', label: 'Deal Pipeline', href: '/deals', icon: KanbanSquare },
   { id: 'tasks', label: 'Tasks', href: '/tasks', icon: CheckSquare },
+  { id: 'numbers', label: 'Phone Numbers', href: '/numbers', icon: Hash },
   { id: 'users', label: 'User Management', href: '/users', icon: Users, roles: ['ADMIN', 'SALES_MANAGER'], section: 'Administration' },
   { id: 'audit-log', label: 'Audit Log', href: '/audit-log', icon: ScrollText, roles: ['ADMIN'], section: 'Administration' },
 ]
