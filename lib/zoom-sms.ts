@@ -17,6 +17,25 @@ export function smsDigits(phone: string | null | undefined): string | null {
 }
 export const e164 = (digits: string) => `+${digits}`
 
+/**
+ * US carrier keywords: a reply of STOP (etc.) opts the number out until it
+ * texts START (etc.). Zoom then refuses to send to it.
+ */
+const OPT_OUT = /^(stop|stopall|unsubscribe|cancel|end|quit|optout|opt out|revoke)[.!]*$/i
+const OPT_IN = /^(start|unstop|subscribe|yes|optin|opt in)[.!]*$/i
+
+/** True when the person's latest keyword reply was an opt-out. */
+export function isOptedOut(messages: SmsMessage[]) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.direction !== 'in') continue
+    const text = m.body.trim()
+    if (OPT_OUT.test(text)) return true
+    if (OPT_IN.test(text)) return false
+  }
+  return false
+}
+
 export type SmsMessage = {
   id: string
   sessionId: string
@@ -118,6 +137,10 @@ export async function sendSms({ from, to, message }: { from: string; to: string;
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    // Zoom answers with just the recipient's number when it has opted out (STOP)
+    if (/^Zoom: \+?\d{10,15}$/.test(msg.trim())) {
+      throw new HttpError(400, `${e164(toDigits)} has opted out of texts (replied STOP). They must text START before you can message them again.`, 'SMS_OPTED_OUT')
+    }
     if (/does not belong/i.test(msg)) {
       throw new HttpError(400, `Zoom won't send from ${e164(sender.number)}: the CRM's Zoom app can only text from the Zoom account owner's number.`, 'ZOOM_SMS_SENDER')
     }

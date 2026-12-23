@@ -5,7 +5,7 @@ import { HttpError } from '@/lib/access'
 import { audit } from '@/lib/audit'
 import { assertEntityAccess, type EntityKind } from '@/lib/entities'
 import { isZoomConfigured } from '@/lib/zoom'
-import { sendSms, smsConversation, smsDigits, smsSenderNumbers } from '@/lib/zoom-sms'
+import { isOptedOut, sendSms, smsConversation, smsDigits, smsSenderNumbers } from '@/lib/zoom-sms'
 
 const KINDS = ['lead', 'contact', 'deal'] as const
 
@@ -39,6 +39,7 @@ export const GET = route(async ({ request, user }) => {
     zoomConfigured: true,
     hasPhone: true,
     messages,
+    optedOut: isOptedOut(messages),
     senders: senders.map(({ number, label }) => ({ number, label })),
     defaultFrom: last?.companyNumber ?? senders[0]?.number ?? null, // senders are busiest-first
   })
