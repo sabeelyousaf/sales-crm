@@ -24,7 +24,7 @@ function pickRecord(src: Record<string, unknown>) {
   return { kind, id }
 }
 
-/** SMS conversation with a lead / contact / deal's phone number, live from Zoom. */
+/** SMS conversation with a lead / contact / deal's phone number: saved history plus recent texts live from Zoom. */
 export const GET = route(async ({ request, user }) => {
   const { kind, id } = pickRecord(Object.fromEntries(new URL(request.url).searchParams))
   await assertEntityAccess(user, kind, id)

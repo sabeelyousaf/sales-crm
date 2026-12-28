@@ -1,8 +1,9 @@
 /**
- * Zoom Phone SMS, read live from Zoom (no copy kept in the CRM).
+ * Zoom Phone SMS: recent texts live from Zoom, history from the saved ZoomRecord copy.
  * Scopes: phone:read:list_sms_sessions:admin, phone:read:sms_session:admin,
  * phone:read:list_numbers:admin, phone:write:sms_message:admin.
  */
+import { prisma } from './db'
 import { HttpError } from './access'
 import { mapLimit, zoomList, zoomPost } from './zoom'
 
@@ -74,10 +75,58 @@ export async function smsSenderNumbers() {
   return list
 }
 
-/** All SMS with one external number over the last `days` days, oldest first. */
+/** One entry of Zoom's `sms_histories`, live or as stored in ZoomRecord. */
+function toMessage(m: any, sessionId: string, companyNumber: string | null): SmsMessage {
+  return {
+    id: String(m.message_id),
+    sessionId,
+    direction: m.direction === 'In' ? 'in' : 'out',
+    body: String(m.message ?? ''),
+    at: m.date_time,
+    companyNumber,
+    senderName: m.direction === 'In' ? null : m.sender?.operator_name || m.sender?.display_name || null,
+    status: m.delivery_status ?? null,
+    attachments: Array.isArray(m.attachments) ? m.attachments.length : 0,
+  }
+}
+
+/** Texts with this number already copied into the database (lib/zoom-archive.ts). */
+async function savedMessages(digits: string): Promise<SmsMessage[]> {
+  const rows = await prisma.$queryRaw<{ sessionId: string; company: string | null; data: any }[]>`
+    WITH s AS (
+      SELECT s."zoomId", max(o->>'phone_number') AS company
+      FROM "ZoomRecord" s
+      CROSS JOIN LATERAL jsonb_array_elements(s."data"->'participants') p
+      LEFT JOIN LATERAL jsonb_array_elements(s."data"->'participants') o ON o->>'is_session_owner' = 'true'
+      WHERE s."kind" = 'sms_session' AND coalesce(p->>'is_session_owner', 'false') <> 'true'
+        AND right(regexp_replace(p->>'phone_number', '[^0-9]', '', 'g'), 10) = ${digits.slice(-10)}
+      GROUP BY s."zoomId"
+    )
+    SELECT m."parentId" AS "sessionId", s.company, m."data"
+    FROM s JOIN "ZoomRecord" m ON m."kind" = 'sms_message' AND m."parentId" = s."zoomId"`
+  return rows.map((r) => toMessage(r.data, r.sessionId, r.company?.replace(/\D/g, '') || null))
+}
+
+/**
+ * All SMS with one external number, oldest first: everything saved in the
+ * database, plus the last `days` days live from Zoom so new texts show at once.
+ */
 export async function smsConversation(phone: string, days = 90): Promise<SmsMessage[]> {
   const digits = smsDigits(phone)
   if (!digits) return []
+  const saved = await savedMessages(digits)
+  const live = await liveMessages(digits, days).catch((err) => {
+    // Saved history is still worth showing when Zoom is unreachable
+    if (!saved.length) throw err
+    console.error('[sms] live fetch failed', err)
+    return [] as SmsMessage[]
+  })
+  // Live copies come last so they replace saved ones (fresher delivery status)
+  const unique = [...new Map([...saved, ...live].map((m) => [m.id, m])).values()]
+  return unique.sort((a, b) => a.at.localeCompare(b.at))
+}
+
+async function liveMessages(digits: string, days: number): Promise<SmsMessage[]> {
   // Zoom returns one month per query; fetch the months (and then each
   // conversation's months) in parallel so a page loads in about a second
   const windows: { from: string; to: string }[] = []
@@ -99,25 +148,7 @@ export async function smsConversation(phone: string, days = 90): Promise<SmsMess
     companyNumber,
     items: await zoomList<any>(`/phone/sms/sessions/${encodeURIComponent(sessionId)}`, 'sms_histories', w, 500),
   }))
-  const messages: SmsMessage[] = []
-  for (const { sessionId, companyNumber, items } of histories) {
-    for (const m of items) {
-      messages.push({
-        id: String(m.message_id),
-        sessionId,
-        direction: m.direction === 'In' ? 'in' : 'out',
-        body: String(m.message ?? ''),
-        at: m.date_time,
-        companyNumber,
-        senderName: m.direction === 'In' ? null : m.sender?.operator_name || m.sender?.display_name || null,
-        status: m.delivery_status ?? null,
-        attachments: Array.isArray(m.attachments) ? m.attachments.length : 0,
-      })
-    }
-  }
-  // Month windows can overlap by a day: drop repeats, then sort oldest → newest
-  const unique = [...new Map(messages.map((m) => [m.id, m])).values()]
-  return unique.sort((a, b) => a.at.localeCompare(b.at))
+  return histories.flatMap(({ sessionId, companyNumber, items }) => items.map((m) => toMessage(m, sessionId, companyNumber)))
 }
 
 /** Sends an SMS from a company number. Returns Zoom's message/session ids. */

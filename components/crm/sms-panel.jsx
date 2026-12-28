@@ -114,7 +114,7 @@ export default function SmsPanel({ link }) {
                 <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
                   <MessageSquare className="size-5" />
                 </span>
-                <p className="text-muted-foreground text-sm">No texts with this number in the last 90 days.</p>
+                <p className="text-muted-foreground text-sm">No texts with this number yet.</p>
               </div>
             ) : (
               <ol className="space-y-2">
