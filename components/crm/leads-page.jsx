@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { Loader2, Phone, Plus, Upload, UserCheck, UserPlus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import EmptyState from '@/components/empty-state'
 import { api } from '@/lib/api-client'
@@ -20,6 +21,26 @@ import { useAssignableUsers, useCurrentUser, useList } from './hooks'
 import { formatDate, personName } from './format'
 
 const PAGE_SIZE = 15
+
+const pad = (n) => String(n).padStart(2, '0')
+/** The last 12 months, newest first, each with its first and last day */
+function recentMonths() {
+  const now = new Date()
+  return Array.from({ length: 12 }, (_, i) => {
+    const first = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    const prefix = `${first.getFullYear()}-${pad(first.getMonth() + 1)}`
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+    return { value: prefix, label: first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), from: `${prefix}-01`, to: `${prefix}-${pad(days)}` }
+  })
+}
+
+/** yyyy-mm-dd → the instant that local day starts, `plus` days later */
+function dayStart(value, plus = 0) {
+  if (!value) return ''
+  const [y, m, d] = value.split('-').map(Number)
+  const date = new Date(y, m - 1, d + plus)
+  return isNaN(+date) ? '' : date.toISOString()
+}
 
 export function leadFields(users, { editing = false } = {}) {
   return [
@@ -38,9 +59,11 @@ export default function LeadsPage() {
   const router = useRouter()
   const me = useCurrentUser()
   const users = useAssignableUsers()
-  const [filters, setFilters] = useState({ search: '', status: 'all', source: 'all', ownerId: 'all', number: 'all', page: 1 })
+  const [filters, setFilters] = useState({ search: '', status: 'all', source: 'all', ownerId: 'all', number: 'all', from: '', to: '', page: 1 })
   const set = (patch) => setFilters((f) => ({ ...f, page: 1, ...patch }))
-  const { items, total, loading, error, reload } = useList('/api/leads', { pageSize: PAGE_SIZE, ...filters })
+  const { items, total, loading, error, reload } = useList('/api/leads', { pageSize: PAGE_SIZE, ...filters, from: dayStart(filters.from), to: dayStart(filters.to, 1) })
+  const months = recentMonths()
+  const month = months.find((m) => m.from === filters.from && m.to === filters.to)?.value ?? 'all'
   const [open, setOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [selected, setSelected] = useState(() => new Set())
@@ -80,7 +103,7 @@ export default function LeadsPage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search)
     const patch = {}
-    for (const key of ['search', 'status', 'source', 'ownerId', 'number']) if (sp.get(key)) patch[key] = sp.get(key)
+    for (const key of ['search', 'status', 'source', 'ownerId', 'number', 'from', 'to']) if (sp.get(key)) patch[key] = sp.get(key)
     if (Object.keys(patch).length) set(patch)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -112,7 +135,7 @@ export default function LeadsPage() {
       setAssigning(false)
     }
   }
-  const filtered = filters.search || filters.status !== 'all' || filters.source !== 'all' || filters.ownerId !== 'all' || filters.number !== 'all'
+  const filtered = filters.search || filters.status !== 'all' || filters.source !== 'all' || filters.ownerId !== 'all' || filters.number !== 'all' || filters.from || filters.to
 
   return (
     <>
@@ -167,6 +190,28 @@ export default function LeadsPage() {
             ))}
           </NativeSelect>
         )}
+        <NativeSelect
+          className="sm:w-44"
+          value={month}
+          onChange={(e) => {
+            const m = months.find((x) => x.value === e.target.value)
+            set({ from: m?.from ?? '', to: m?.to ?? '' })
+          }}
+          aria-label="Filter by month"
+        >
+          <option value="all">All months</option>
+          {months.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </NativeSelect>
+        {[['from', 'From'], ['to', 'To']].map(([key, label]) => (
+          <label key={key} className="text-muted-foreground flex items-center gap-1.5 text-sm">
+            {label}
+            <Input type="date" className="w-40 bg-white" value={filters[key]} onChange={(e) => set({ [key]: e.target.value })} aria-label={`${label} date`} />
+          </label>
+        ))}
       </PageToolbar>
 
       {canAssign && selected.size > 0 && (
@@ -224,7 +269,7 @@ export default function LeadsPage() {
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Est. value</TableHead>
                 <TableHead>Owner</TableHead>
-                <TableHead>Created</TableHead>
+                <TableHead>Date</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

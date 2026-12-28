@@ -16,6 +16,10 @@ export const GET = route(async ({ request, user }) => {
   if (sp.get('status')) where.status = sp.get('status')
   if (sp.get('source')) where.source = sp.get('source')
   if (sp.get('number')) where.companyNumber = sp.get('number')
+  // Instants sent by the browser, so a day means the viewer's own day; `to` is exclusive
+  const [from, to] = ['from', 'to'].map((k) => new Date(sp.get(k) ?? ''))
+  const range = { ...(isNaN(+from) ? {} : { gte: from }), ...(isNaN(+to) ? {} : { lt: to }) }
+  if (Object.keys(range).length) where.createdAt = range
   // AND-ed with the scope so a rep cannot widen their view by passing another owner id
   if (sp.get('ownerId')) where.AND = [{ ownerId: Number(sp.get('ownerId')) }]
 

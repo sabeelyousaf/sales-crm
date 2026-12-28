@@ -1,5 +1,7 @@
 import { failJson, okJson } from '@/lib/api-response'
-import { isZoomConfigured } from '@/lib/zoom'
+import { prisma } from '@/lib/db'
+import { isZoomConfigured, zoomGet } from '@/lib/zoom'
+import { archiveZoom } from '@/lib/zoom-archive'
 import { runZoomImport } from '@/lib/zoom-import'
 
 export const maxDuration = 300
@@ -15,5 +17,14 @@ export async function GET(request: Request) {
     return failJson(request, 401, 'Unauthorized', { code: 'UNAUTHENTICATED' })
   }
   if (!isZoomConfigured()) return okJson(request, { skipped: 'Zoom is not configured' })
-  return okJson(request, await runZoomImport({ days: 3 }))
+  const started = Date.now()
+  const imported = await runZoomImport({ days: 3 })
+  const archive = await archiveZoom(
+    { get: zoomGet, query: (sql, ...params) => prisma.$queryRawUnsafe(sql, ...params), log: console.log, stop: () => Date.now() - started > 240_000 },
+    { days: 3 },
+  ).catch((err) => {
+    console.error('[zoom cron] archive failed', err)
+    return { error: err instanceof Error ? err.message : String(err) }
+  })
+  return okJson(request, { ...imported, archive })
 }

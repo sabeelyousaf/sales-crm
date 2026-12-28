@@ -19,7 +19,13 @@ const DAY = 86_400_000
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 const isNumberLike = (s: string | null | undefined) => !s || /^[+\d\s().-]+$/.test(s)
 
-type Candidate = { key: string; name: string; phone?: string | null; email?: string | null; source: string; ownerId: number; companyNumber?: string | null }
+type Candidate = { key: string; name: string; phone?: string | null; email?: string | null; source: string; ownerId: number; companyNumber?: string | null; createdAt?: Date }
+
+/** The lead's date is when Zoom first saw the person, not when it was imported */
+const zoomDate = (value: unknown) => {
+  const d = new Date(value ? String(value) : NaN)
+  return isNaN(+d) ? undefined : d
+}
 
 async function fallbackOwnerId() {
   const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, orderBy: { id: 'asc' }, select: { id: true } })
@@ -58,7 +64,7 @@ async function createLeads(candidates: Candidate[], dryRun: boolean) {
     const wonKeys = new Set(won.map((w) => w.key))
     const data = chunk
       .filter((c) => wonKeys.has(c.key))
-      .map(({ name, phone, email, source, ownerId, companyNumber }) => ({ name, phone: phone ?? null, email: email ?? null, source, ownerId, companyNumber: companyNumber ?? null, status: 'New' }))
+      .map(({ name, phone, email, source, ownerId, companyNumber, createdAt }) => ({ createdAt, name, phone: phone ?? null, email: email ?? null, source, ownerId, companyNumber: companyNumber ?? null, status: 'New' }))
     if (data.length) created += (await prisma.lead.createMany({ data })).count
   }
   return created
@@ -77,10 +83,10 @@ async function alreadyImported(keys: string[]) {
 export async function createLeadsFromCalls({ dryRun = false } = {}) {
   const calls = await prisma.call.findMany({
     where: { externalNumber: { not: null }, result: { in: CONNECTED } },
-    select: { externalNumber: true, direction: true, fromNumber: true, toNumber: true, fromName: true, toName: true, userId: true },
+    select: { externalNumber: true, direction: true, fromNumber: true, toNumber: true, fromName: true, toName: true, userId: true, startedAt: true },
     orderBy: { startedAt: 'desc' }, // newest first: latest rep wins ownership
   })
-  const byNumber = new Map<string, { phone: string | null; name: string | null; userId: number | null; company: string | null }>()
+  const byNumber = new Map<string, { phone: string | null; name: string | null; userId: number | null; company: string | null; at?: Date }>()
   for (const c of calls) {
     const num = c.externalNumber!
     const other = c.direction === 'outbound' ? { phone: c.toNumber, name: c.toName } : { phone: c.fromNumber, name: c.fromName }
@@ -88,6 +94,7 @@ export async function createLeadsFromCalls({ dryRun = false } = {}) {
     // Calls are newest first, so the last value kept is where the conversation started
     const company = digitsOf(c.direction === 'outbound' ? c.fromNumber : c.toNumber)
     if (company.length >= 11) cur.company = company
+    cur.at = c.startedAt
     if (!cur.name && !isNumberLike(other.name)) cur.name = other.name
     if (!cur.userId && c.userId) cur.userId = c.userId
     byNumber.set(num, cur)
@@ -103,7 +110,7 @@ export async function createLeadsFromCalls({ dryRun = false } = {}) {
   for (const [num, v] of byNumber) {
     const key = `zoom-phone:${num}`
     if (phones.has(num) || seen.has(key)) continue
-    candidates.push({ key, name: v.name || `Zoom caller ${v.phone || num}`, phone: v.phone || num, source: 'Zoom Phone', companyNumber: v.company, ownerId: (v.company ? holders.get(v.company) : undefined) ?? v.userId ?? fallback })
+    candidates.push({ key, name: v.name || `Zoom caller ${v.phone || num}`, phone: v.phone || num, source: 'Zoom Phone', createdAt: v.at, companyNumber: v.company, ownerId: (v.company ? holders.get(v.company) : undefined) ?? v.userId ?? fallback })
   }
   const created = await createLeads(candidates, dryRun)
   return { numbers: byNumber.size, candidates: candidates.length, created }
@@ -124,10 +131,10 @@ export async function createLeadsFromSms({ days = 30, dryRun = false } = {}) {
     numberHolders(),
   ])
   const candidates: Candidate[] = []
-  for (const [num, { digits, company }] of numbers) {
+  for (const [num, { digits, company, at }] of numbers) {
     const key = `zoom-phone:${num}`
     if (phones.has(num) || seen.has(key)) continue
-    candidates.push({ key, name: `Zoom SMS +${digits}`, phone: `+${digits}`, source: 'Zoom SMS', companyNumber: company, ownerId: (company ? holders.get(company) : undefined) ?? fallback })
+    candidates.push({ key, name: `Zoom SMS +${digits}`, phone: `+${digits}`, source: 'Zoom SMS', createdAt: zoomDate(at), companyNumber: company, ownerId: (company ? holders.get(company) : undefined) ?? fallback })
   }
   const created = await createLeads(candidates, dryRun)
   return { numbers: numbers.size, candidates: candidates.length, created }
@@ -164,29 +171,32 @@ export async function createLeadsFromMeetings({ days = 30, meetingUuid, hostEmai
   // Anyone on your own email domains (Zoom account users + CRM users) is internal
   const internalDomains = new Set([...zoomUsers.map((u) => u.email), ...crmUsers.map((u) => u.email)].map((e) => e.toLowerCase().split('@')[1]).filter(Boolean))
 
-  const meetings: { uuid: string; hostEmail: string }[] = []
+  const meetings: { uuid: string; hostEmail: string; at?: string }[] = []
   if (meetingUuid) {
     meetings.push({ uuid: meetingUuid, hostEmail: (hostEmail || '').toLowerCase() })
   } else {
     for (const u of zoomUsers) {
       for (let end = Date.now(), start = end - days * DAY; end > start; end -= 30 * DAY) {
-        const list = await zoomList<{ uuid: string }>(`/report/users/${encodeURIComponent(u.id)}/meetings`, 'meetings', {
+        const list = await zoomList<{ uuid: string; start_time?: string }>(`/report/users/${encodeURIComponent(u.id)}/meetings`, 'meetings', {
           from: ymd(new Date(Math.max(start, end - 30 * DAY))),
           to: ymd(new Date(end)),
           type: 'past',
         })
-        list.forEach((m) => meetings.push({ uuid: m.uuid, hostEmail: u.email.toLowerCase() }))
+        list.forEach((m) => meetings.push({ uuid: m.uuid, hostEmail: u.email.toLowerCase(), at: m.start_time }))
       }
     }
   }
 
-  const people = new Map<string, { name: string; ownerEmail: string }>()
+  const people = new Map<string, { name: string; ownerEmail: string; at?: Date }>()
   for (const m of meetings) {
     const participants = await zoomList<{ name?: string; user_email?: string }>(`/report/meetings/${encodeUuid(m.uuid)}/participants`, 'participants').catch(() => [])
     for (const p of participants) {
       const email = p.user_email?.trim().toLowerCase()
       if (!email || !email.includes('@') || internalDomains.has(email.split('@')[1])) continue
-      if (!people.has(email)) people.set(email, { name: p.name?.trim() || email.split('@')[0], ownerEmail: m.hostEmail })
+      const at = zoomDate(m.at)
+      const known = people.get(email)
+      if (!known) people.set(email, { name: p.name?.trim() || email.split('@')[0], ownerEmail: m.hostEmail, at })
+      else if (at && (!known.at || at < known.at)) known.at = at
     }
   }
 
@@ -199,7 +209,7 @@ export async function createLeadsFromMeetings({ days = 30, meetingUuid, hostEmai
   for (const [email, v] of people) {
     const key = `zoom-meeting:${email}`
     if (emails.has(email) || seen.has(key)) continue
-    candidates.push({ key, name: v.name, email, source: 'Zoom Meeting', ownerId: crmByEmail.get(v.ownerEmail) ?? fallback })
+    candidates.push({ key, name: v.name, email, source: 'Zoom Meeting', createdAt: v.at, ownerId: crmByEmail.get(v.ownerEmail) ?? fallback })
   }
   const created = await createLeads(candidates, dryRun)
   return { meetings: meetings.length, people: people.size, candidates: candidates.length, created }

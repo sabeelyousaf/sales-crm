@@ -309,3 +309,18 @@ model PhoneNumber {
   @@index([managerId])
   @@index([userId])
 }
+
+/// Zoom Phone data copied as Zoom returns it (lib/zoom-archive.ts).
+/// kind: user | phone_user | number | call | call_path | recording | transcript | sms_session | sms_message
+model ZoomRecord {
+  kind       String
+  zoomId     String
+  parentId   String?
+  happenedAt DateTime?
+  data       Json
+  fetchedAt  DateTime  @default(now())
+
+  @@id([kind, zoomId])
+  @@index([kind, happenedAt])
+  @@index([parentId])
+}
