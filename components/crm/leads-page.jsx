@@ -15,7 +15,7 @@ import { formatPhone } from '@/lib/phone'
 import { LEAD_SOURCES, LEAD_STATUSES, formatMoney } from '@/lib/crm'
 import FormDialog, { userOptions } from './form-dialog'
 import ImportLeadsDialog from './import-leads-dialog'
-import { ErrorBlock, NativeSelect, PageToolbar, Pager, Pill, SearchInput } from './controls'
+import { ErrorBlock, NativeSelect, Pager, Pill, SearchInput } from './controls'
 import { TableSkeleton } from './skeletons'
 import { useAssignableUsers, useCurrentUser, useList } from './hooks'
 import { formatDate, personName } from './format'
@@ -53,6 +53,15 @@ export function leadFields(users, { editing = false } = {}) {
     { name: 'estimatedValue', label: 'Estimated value (USD)', type: 'number' },
     ...(users.length > 1 ? [{ name: 'ownerId', label: editing ? 'Owner' : 'Assign to', type: 'select', required: true, options: userOptions(users) }] : []),
   ]
+}
+
+function Filter({ label, children }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-muted-foreground text-xs font-medium">{label}</span>
+      {children}
+    </label>
+  )
 }
 
 export default function LeadsPage() {
@@ -135,84 +144,106 @@ export default function LeadsPage() {
       setAssigning(false)
     }
   }
-  const filtered = filters.search || filters.status !== 'all' || filters.source !== 'all' || filters.ownerId !== 'all' || filters.number !== 'all' || filters.from || filters.to
+  // `narrowed` is what "Clear filters" resets; the search box clears itself
+  const narrowed = Boolean(filters.from || filters.to) || ['status', 'source', 'ownerId', 'number'].some((k) => filters[k] !== 'all')
+  const filtered = narrowed || Boolean(filters.search)
 
   return (
     <>
-      <PageToolbar
-        actions={
-          <>
-            {me && me.role !== 'SALES_REP' && (
-              <Button variant="outline" onClick={importFromZoom} disabled={zoomImporting} title="Create leads from Zoom calls, texts and meetings">
-                {zoomImporting ? <Loader2 className="animate-spin" /> : <Phone />} Import from Zoom
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => setImportOpen(true)}>
-              <Upload /> Import
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <SearchInput value={filters.search} onChange={(search) => set({ search })} placeholder="Search leads…" className="sm:w-80" />
+        <div className="flex flex-wrap items-center gap-2">
+          {me && me.role !== 'SALES_REP' && (
+            <Button variant="outline" onClick={importFromZoom} disabled={zoomImporting} title="Create leads from Zoom calls, texts and meetings">
+              {zoomImporting ? <Loader2 className="animate-spin" /> : <Phone />} Import from Zoom
             </Button>
-            <Button onClick={() => setOpen(true)}>
-              <Plus /> New lead
+          )}
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload /> Import
+          </Button>
+          <Button onClick={() => setOpen(true)}>
+            <Plus /> New lead
+          </Button>
+        </div>
+      </div>
+
+      <Card className="mb-3 gap-0 p-3">
+        <div role="group" aria-label="Filters" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Filter label="Status">
+            <NativeSelect value={filters.status} onChange={(e) => set({ status: e.target.value })}>
+              <option value="all">All statuses</option>
+              {LEAD_STATUSES.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </NativeSelect>
+          </Filter>
+          <Filter label="Source">
+            <NativeSelect value={filters.source} onChange={(e) => set({ source: e.target.value })}>
+              <option value="all">All sources</option>
+              {LEAD_SOURCES.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </NativeSelect>
+          </Filter>
+          {numbers.length > 0 && (
+            <Filter label="Company number">
+              <NativeSelect value={filters.number} onChange={(e) => set({ number: e.target.value })}>
+                <option value="all">All numbers</option>
+                {numbers.map((n) => (
+                  <option key={n.number} value={n.number}>
+                    {formatPhone(n.number)}
+                    {n.label ? ` · ${n.label}` : ''}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Filter>
+          )}
+          {users.length > 1 && (
+            <Filter label="Owner">
+              <NativeSelect value={filters.ownerId} onChange={(e) => set({ ownerId: e.target.value })}>
+                <option value="all">All owners</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {personName(u)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Filter>
+          )}
+          <Filter label="Month">
+            <NativeSelect
+              value={month}
+              onChange={(e) => {
+                const m = months.find((x) => x.value === e.target.value)
+                set({ from: m?.from ?? '', to: m?.to ?? '' })
+              }}
+            >
+              <option value="all">{filters.from || filters.to ? 'Custom dates' : 'All months'}</option>
+              {months.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </Filter>
+          <Filter label="From date">
+            <Input type="date" className="bg-white" value={filters.from} max={filters.to || undefined} onChange={(e) => set({ from: e.target.value })} />
+          </Filter>
+          <Filter label="To date">
+            <Input type="date" className="bg-white" value={filters.to} min={filters.from || undefined} onChange={(e) => set({ to: e.target.value })} />
+          </Filter>
+          <div className="flex items-end">
+            <Button
+              variant="ghost"
+              className="w-full sm:w-auto"
+              disabled={!narrowed}
+              onClick={() => set({ status: 'all', source: 'all', ownerId: 'all', number: 'all', from: '', to: '' })}
+            >
+              <X /> Clear filters
             </Button>
-          </>
-        }
-      >
-        <SearchInput value={filters.search} onChange={(search) => set({ search })} placeholder="Search leads…" />
-        <NativeSelect className="sm:w-40" value={filters.status} onChange={(e) => set({ status: e.target.value })} aria-label="Filter by status">
-          <option value="all">All statuses</option>
-          {LEAD_STATUSES.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </NativeSelect>
-        <NativeSelect className="sm:w-40" value={filters.source} onChange={(e) => set({ source: e.target.value })} aria-label="Filter by source">
-          <option value="all">All sources</option>
-          {LEAD_SOURCES.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </NativeSelect>
-        {numbers.length > 0 && (
-          <NativeSelect className="sm:w-56" value={filters.number} onChange={(e) => set({ number: e.target.value })} aria-label="Filter by company number">
-            <option value="all">All company numbers</option>
-            {numbers.map((n) => (
-              <option key={n.number} value={n.number}>
-                {formatPhone(n.number)}
-                {n.label ? ` · ${n.label}` : ''}
-              </option>
-            ))}
-          </NativeSelect>
-        )}
-        {users.length > 1 && (
-          <NativeSelect className="sm:w-44" value={filters.ownerId} onChange={(e) => set({ ownerId: e.target.value })} aria-label="Filter by owner">
-            <option value="all">All owners</option>
-            {users.map((u) => (
-              <option key={u.id} value={u.id}>
-                {personName(u)}
-              </option>
-            ))}
-          </NativeSelect>
-        )}
-        <NativeSelect
-          className="sm:w-44"
-          value={month}
-          onChange={(e) => {
-            const m = months.find((x) => x.value === e.target.value)
-            set({ from: m?.from ?? '', to: m?.to ?? '' })
-          }}
-          aria-label="Filter by month"
-        >
-          <option value="all">All months</option>
-          {months.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.label}
-            </option>
-          ))}
-        </NativeSelect>
-        {[['from', 'From'], ['to', 'To']].map(([key, label]) => (
-          <label key={key} className="text-muted-foreground flex items-center gap-1.5 text-sm">
-            {label}
-            <Input type="date" className="w-40 bg-white" value={filters[key]} onChange={(e) => set({ [key]: e.target.value })} aria-label={`${label} date`} />
-          </label>
-        ))}
-      </PageToolbar>
+          </div>
+        </div>
+      </Card>
 
       {canAssign && selected.size > 0 && (
         <div

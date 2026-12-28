@@ -163,54 +163,64 @@ export async function archiveZoom({ get, query, log = () => {}, stop = () => fal
     })
   }
 
-  // SMS: conversations, then each one's messages
-  const sessions = new Map<string, { session: any; windows: Set<{ from: string; to: string }> }>()
+  // SMS, one month at a time (newest first) so messages are saved as it goes
+  const sessionRow = (id: string, data: any): Row => ({ kind: 'sms_session', zoomId: id, happenedAt: data.last_access_time, data })
+  // A conversation row is written only once its messages are in, with how far
+  // back they were read, so a restart skips it until someone texts again
+  const stored = await query(
+    `SELECT "zoomId", "data"->>'last_access_time' AS "last", "data"->>'_readFrom' AS "readFrom" FROM "ZoomRecord" WHERE "kind" = 'sms_session'`,
+  )
+  const readBefore = new Map<string, { last: string; readFrom: string | null }>(stored.map((r: any) => [r.zoomId, r]))
   for (const w of windows(Math.min(days, SIX_MONTHS))) {
-    // Two filters, so conversations with only incoming or only outgoing texts are both found
-    for (const filter_type of [undefined, 'received_message_time']) {
+    let listed = 0
+    let read = 0
+    let reported = 0
+    // Only conversations the person texted in: unanswered bulk texts would fill the database
+    for (const filter_type of ['received_message_time']) {
+      // A month can hold over 100,000 conversations, so each page is read before the next is listed
+      let next: string | undefined
       try {
-        for (const s of await list('/phone/sms/sessions', 'sms_sessions', { session_type: 'all', filter_type, ...w })) {
-          const entry = sessions.get(s.session_id) ?? { session: s, windows: new Set() }
-          if (String(s.last_access_time) > String(entry.session.last_access_time)) entry.session = s
-          entry.windows.add(w)
-          sessions.set(s.session_id, entry)
-        }
+        do {
+          if (stop()) break
+          const page = await get('/phone/sms/sessions', { page_size: 100, session_type: 'all', filter_type, ...w, next_page_token: next })
+          next = page.next_page_token || undefined
+          const sessions: any[] = page.sms_sessions ?? []
+          listed += sessions.length
+          const todo = sessions.filter((c) => {
+            const before = readBefore.get(c.session_id)
+            return !(before?.readFrom && before.last === String(c.last_access_time) && before.readFrom <= w.from)
+          })
+          const finished: Row[] = []
+          const found: Row[] = []
+          await pool(todo, 10, stop, async (c) => {
+            const id = c.session_id
+            try {
+              const messages = await list(`/phone/sms/sessions/${encodeURIComponent(id)}`, 'sms_histories', w)
+              found.push(...messages.map((m) => ({ kind: 'sms_message', zoomId: String(m.message_id), parentId: id, happenedAt: m.date_time, data: m })))
+              const before = readBefore.get(id)?.readFrom
+              const readFrom = before && before < w.from ? before : w.from
+              finished.push(sessionRow(id, { ...c, _readFrom: readFrom }))
+              readBefore.set(id, { last: String(c.last_access_time), readFrom })
+            } catch (err) {
+              fail('sms_message', err)
+            }
+          })
+          // Messages first: a conversation is marked as read only once they are stored
+          await save(found)
+          await save(finished)
+          read += finished.length
+          if (listed - reported >= 2000) {
+            reported = listed
+            log(`sms ${w.from} to ${w.to}: ${listed} listed, ${read} read, back to ${sessions.at(-1)?.last_access_time}`)
+          }
+        } while (next)
       } catch (err) {
         fail('sms_session', err)
       }
     }
+    log(`sms ${w.from} to ${w.to} done: ${listed} listed, ${read} read`)
+    if (stop()) break
   }
-  const sessionRow = (id: string, data: any): Row => ({ kind: 'sms_session', zoomId: id, happenedAt: data.last_access_time, data })
-  // A conversation row is written only once its messages are in, with what was
-  // read, so a restart skips it until someone texts again
-  const stored = await query(
-    `SELECT "zoomId", "data"->>'last_access_time' AS "last", "data"->>'_readFrom' AS "readFrom" FROM "ZoomRecord" WHERE "kind" = 'sms_session'`,
-  )
-  const readBefore = new Map<string, any>(stored.map((r: any) => [r.zoomId, r]))
-  const todo = [...sessions]
-    .map(([id, entry]) => ({ id, ...entry, from: [...entry.windows].map((w) => w.from).sort()[0] }))
-    .filter((t) => {
-      const before = readBefore.get(t.id)
-      return !(before?.readFrom && before.last === String(t.session.last_access_time) && before.readFrom <= t.from)
-    })
-    .sort((a, b) => String(b.session.last_access_time).localeCompare(String(a.session.last_access_time)))
-  log(`sms conversations: ${sessions.size}, to read: ${todo.length}`)
-
-  let done = 0
-  await pool(todo, 10, stop, async (t) => {
-    let complete = true
-    for (const w of t.windows) {
-      try {
-        const messages = await list(`/phone/sms/sessions/${encodeURIComponent(t.id)}`, 'sms_histories', w)
-        await save(messages.map((m) => ({ kind: 'sms_message', zoomId: String(m.message_id), parentId: t.id, happenedAt: m.date_time, data: m })))
-      } catch (err) {
-        complete = false
-        fail('sms_message', err)
-      }
-    }
-    if (complete) await save([sessionRow(t.id, { ...t.session, _readFrom: t.from })])
-    if (++done % 500 === 0) log(`sms conversations read: ${done}/${todo.length}`)
-  })
 
   return { saved: counts, failures, stoppedEarly: stop() }
 }
