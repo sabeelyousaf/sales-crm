@@ -65,7 +65,7 @@ export default function AppShell({ children }) {
       })
       .catch(() => {})
     loadNotifications()
-    const timer = setInterval(loadNotifications, 60_000)
+    const timer = setInterval(loadNotifications, 15_000)
     return () => clearInterval(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

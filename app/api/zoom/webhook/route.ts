@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'crypto'
 import { after, NextResponse } from 'next/server'
 import { syncZoomCalls } from '@/lib/calls'
+import { notifyIncomingSms } from '@/lib/sms-notify'
 import { createLeadsFromCalls, createLeadsFromMeetings, createLeadsFromSms, zoomUserEmail } from '@/lib/zoom-leads'
 
 export const maxDuration = 300
@@ -59,6 +60,7 @@ export async function POST(request: Request) {
   } else if (name.startsWith('phone.sms_') && /received/.test(name)) {
     after(async () => {
       try {
+        await notifyIncomingSms(object, () => createLeadsFromSms({ days: 1 }))
         await createLeadsFromSms({ days: 1 })
       } catch (err) {
         console.error('[zoom webhook] sms import failed', err)
