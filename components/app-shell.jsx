@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Bell, LogOut, Menu, Moon, Sun, UserRound } from 'lucide-react'
+import { toast } from 'sonner'
 import { useTheme } from '@/components/theme-provider'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -47,9 +48,35 @@ export default function AppShell({ children }) {
     router.replace('/login')
   }, [dispatch, router])
 
+  // Newest notification already seen; null until the first load, so old ones don't pop up
+  const lastSeenId = useRef(null)
   const loadNotifications = useCallback(() => {
-    api('/api/notifications').then(setNotifications).catch(() => {})
-  }, [])
+    api('/api/notifications')
+      .then((data) => {
+        setNotifications(data)
+        const seen = lastSeenId.current
+        lastSeenId.current = Math.max(seen ?? 0, ...data.items.map((n) => n.id))
+        if (seen === null) return
+        const fresh = data.items.filter((n) => n.id > seen && !n.readAt)
+        for (const n of fresh.slice(0, 3)) {
+          toast(n.message, {
+            id: `notification-${n.id}`,
+            icon: <Bell className="size-4" />,
+            duration: 10_000,
+            closeButton: true,
+            action: {
+              label: 'Open',
+              onClick: () => {
+                api(`/api/notifications/${n.id}/read`, { method: 'POST' }).then(loadNotifications).catch(() => {})
+                if (n.linkUrl) router.push(n.linkUrl)
+              },
+            },
+          })
+        }
+        if (fresh.length > 3) toast(`${fresh.length - 3} more new notifications in the bell`)
+      })
+      .catch(() => {})
+  }, [router])
 
   useEffect(() => {
     setMounted(true)

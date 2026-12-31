@@ -7,6 +7,7 @@ import { assertEntityAccess } from '@/lib/entities'
 import { callSelect, lastZoomSync, phonesFor, syncZoomCallsIfStale } from '@/lib/calls'
 import { normalizePhone } from '@/lib/phone'
 import { isZoomConfigured } from '@/lib/zoom'
+import { voicemailsFor } from '@/lib/voicemails'
 
 /** Calls with a lead / contact / deal, matched by its phone number. */
 export const GET = route(async ({ request, user }) => {
@@ -28,7 +29,7 @@ export const GET = route(async ({ request, user }) => {
         take: 50,
       })
     : []
-  return okJson(request, { items, hasPhone: phones.length > 0, zoomConfigured: isZoomConfigured(), lastSyncAt: await lastZoomSync() })
+  return okJson(request, { items, voicemails: await voicemailsFor(phones), hasPhone: phones.length > 0, zoomConfigured: isZoomConfigured(), lastSyncAt: await lastZoomSync() })
 })
 
 /** Logs a call reported by the embedded Zoom phone (zp-call-log-completed-event). */

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { CalendarClock, CheckCircle2, Circle, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
@@ -93,6 +93,13 @@ export default function ActivityPanel({ link, stacked = false }) {
   const [deleting, setDeleting] = useState(null)
   const [noteText, setNoteText] = useState('')
   const [savingNote, setSavingNote] = useState(false)
+
+  // A meeting scheduled elsewhere on the page adds a task
+  const reloadTasks = tasks.reload
+  useEffect(() => {
+    window.addEventListener('crm:tasks-changed', reloadTasks)
+    return () => window.removeEventListener('crm:tasks-changed', reloadTasks)
+  }, [reloadTasks])
 
   const run = async (fn, success) => {
     try {

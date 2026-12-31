@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Minus, Phone, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,8 @@ import { cn } from '@/lib/utils'
 const ZOOM_ORIGIN = 'https://applications.zoom.us'
 const EMBED_URL = `${ZOOM_ORIGIN}/integration/phone/embeddablephone/home`
 const ENABLED = process.env.NEXT_PUBLIC_ZOOM_PHONE_EMBED === '1'
+// Set once the user opens the phone, so later visits load it hidden and can announce incoming calls
+const USED_KEY = 'zoomPhoneUsed'
 
 const noop = () => () => {}
 const ZoomPhoneContext = createContext({ enabled: false, call: () => {}, open: () => {}, onCallLogged: noop })
@@ -32,12 +35,18 @@ export function ZoomPhoneProvider({ children }) {
   const pending = useRef(null)
   const seen = useRef(new Set())
   const listeners = useRef(new Set())
+  const router = useRouter()
 
   const post = useCallback((type, data) => {
     iframeRef.current?.contentWindow?.postMessage({ type, data }, ZOOM_ORIGIN)
   }, [])
 
+  useEffect(() => {
+    if (ENABLED && localStorage.getItem(USED_KEY)) setMounted(true)
+  }, [])
+
   const open = useCallback(() => {
+    localStorage.setItem(USED_KEY, '1')
     setMounted(true)
     setVisible(true)
   }, [])
@@ -68,7 +77,20 @@ export function ZoomPhoneProvider({ children }) {
     const onMessage = async (e) => {
       if (e.origin !== ZOOM_ORIGIN || e.source !== iframeRef.current?.contentWindow) return
       const { id, type, data } = e.data || {}
-      if (type !== 'zp-call-log-completed-event' || !data) return
+      if (!data) return
+      if (type === 'zp-call-ringing-event' && data.direction === 'inbound') {
+        setVisible(true)
+        const number = data.caller?.phoneNumber || data.caller?.number || ''
+        const { match } = await api('/api/calls/caller', { query: { phone: number } }).catch(() => ({ match: null }))
+        toast(`Incoming call: ${match?.name || data.caller?.name || number || 'Unknown caller'}`, {
+          id: data.callId,
+          description: match ? number : 'Not in your leads or contacts',
+          duration: 30_000,
+          action: match ? { label: 'Open', onClick: () => router.push(match.url) } : undefined,
+        })
+        return
+      }
+      if (type !== 'zp-call-log-completed-event') return
       const key = id || data.callLogId || data.callId
       if (key && seen.current.has(key)) return
       if (key) seen.current.add(key)
@@ -81,7 +103,7 @@ export function ZoomPhoneProvider({ children }) {
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [])
+  }, [router])
 
   const onCallLogged = useCallback((fn) => {
     listeners.current.add(fn)
@@ -112,6 +134,7 @@ export function ZoomPhoneProvider({ children }) {
               variant="ghost"
               size="icon-sm"
               onClick={() => {
+                localStorage.removeItem(USED_KEY)
                 setVisible(false)
                 setMounted(false)
                 ready.current = false

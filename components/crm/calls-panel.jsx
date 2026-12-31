@@ -12,6 +12,8 @@ import { RowsSkeleton } from './skeletons'
 import { useCurrentUser } from './hooks'
 import { formatDateTime, personName, timeAgo } from './format'
 import { useZoomPhone } from './zoom-phone'
+import VoicemailList from './voicemail-list'
+import MeetingButton from './meeting-button'
 
 const MISSED = /miss|no answer|busy|reject|cancel|voicemail|abandon|hang up/i
 // Zoom reports results like "no_answer"; show them as "No answer"
@@ -258,6 +260,7 @@ export default function CallsPanel({ link, phone }) {
       title={`Calls${state.items.length ? ` (${state.items.length})` : ''}`}
       action={
         <div className="flex items-center gap-1">
+          {state.zoomConfigured && <MeetingButton link={link} />}
           {canSync && (
             <Button variant="ghost" size="sm" onClick={sync} disabled={syncing} title="Pull the latest calls from Zoom">
               <RefreshCw className={cn(syncing && 'animate-spin')} /> Sync
@@ -279,7 +282,7 @@ export default function CallsPanel({ link, phone }) {
         <p className="text-muted-foreground py-4 text-sm">Zoom isn&apos;t connected. Add the ZOOM_* settings to show calls here.</p>
       ) : !state.hasPhone ? (
         <p className="text-muted-foreground py-4 text-sm">Add a phone number to see calls with this person.</p>
-      ) : state.items.length === 0 ? (
+      ) : state.items.length === 0 && !state.voicemails?.length ? (
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
             <Phone className="size-5" />
@@ -287,11 +290,14 @@ export default function CallsPanel({ link, phone }) {
           <p className="text-muted-foreground text-sm">No Zoom calls with this number yet.</p>
         </div>
       ) : (
-        <ul className="mt-1">
-          {state.items.map((c) => (
-            <CallRow key={c.id} call={c} />
-          ))}
-        </ul>
+        <>
+          <VoicemailList items={state.voicemails} />
+          <ul className="mt-1">
+            {state.items.map((c) => (
+              <CallRow key={c.id} call={c} />
+            ))}
+          </ul>
+        </>
       )}
       {state.lastSyncAt && <p className="text-muted-foreground mt-2 text-[11px]">Zoom synced {timeAgo(state.lastSyncAt)}</p>}
     </InfoCard>
