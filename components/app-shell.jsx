@@ -20,6 +20,22 @@ import { timeAgo } from '@/components/crm/format'
 import { ShellSkeleton } from '@/components/crm/skeletons'
 import { ZoomPhoneButton, ZoomPhoneProvider } from '@/components/crm/zoom-phone'
 
+/** Chrome's own notification, so alerts show while another tab or app is in front. */
+function desktopAlert(id, message, onOpen) {
+  if (window.Notification?.permission !== 'granted') return
+  try {
+    // The tag stops several open CRM tabs showing the same alert more than once
+    const alert = new window.Notification('Insurance CareRCM', { body: message, tag: `crm-${id}`, icon: '/icon.png' })
+    alert.onclick = () => {
+      window.focus()
+      alert.close()
+      onOpen()
+    }
+  } catch {
+    // Some mobile browsers only allow these from a service worker
+  }
+}
+
 export default function AppShell({ children }) {
   const router = useRouter()
   const pathname = usePathname()
@@ -36,6 +52,17 @@ export default function AppShell({ children }) {
   const [mounted, setMounted] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [notifications, setNotifications] = useState({ items: [], unread: 0 })
+  // 'default' (not asked yet), 'granted', 'denied', or null where unsupported
+  const [permission, setPermission] = useState(null)
+  useEffect(() => {
+    setPermission(window.Notification?.permission ?? null)
+  }, [])
+  // Chrome only shows its permission prompt in answer to a click
+  const enableDesktopAlerts = async () => {
+    const result = await window.Notification.requestPermission()
+    setPermission(result)
+    if (result === 'granted') desktopAlert('enabled', 'Desktop alerts are on', () => {})
+  }
 
   const signOut = useCallback(async () => {
     try {
@@ -59,18 +86,17 @@ export default function AppShell({ children }) {
         if (seen === null) return
         const fresh = data.items.filter((n) => n.id > seen && !n.readAt)
         for (const n of fresh.slice(0, 3)) {
+          const open = () => {
+            api(`/api/notifications/${n.id}/read`, { method: 'POST' }).then(loadNotifications).catch(() => {})
+            if (n.linkUrl) router.push(n.linkUrl)
+          }
+          desktopAlert(n.id, n.message, open)
           toast(n.message, {
             id: `notification-${n.id}`,
             icon: <Bell className="size-4" />,
             duration: 10_000,
             closeButton: true,
-            action: {
-              label: 'Open',
-              onClick: () => {
-                api(`/api/notifications/${n.id}/read`, { method: 'POST' }).then(loadNotifications).catch(() => {})
-                if (n.linkUrl) router.push(n.linkUrl)
-              },
-            },
+            action: { label: 'Open', onClick: open },
           })
         }
         if (fresh.length > 3) toast(`${fresh.length - 3} more new notifications in the bell`)
@@ -153,6 +179,14 @@ export default function AppShell({ children }) {
                     </button>
                   )}
                 </div>
+                {permission === 'default' && (
+                  <button className="text-accent hover:bg-muted w-full border-b px-4 py-2.5 text-left text-xs font-medium dark:text-[#a9c4d2]" onClick={enableDesktopAlerts}>
+                    Turn on desktop alerts
+                  </button>
+                )}
+                {permission === 'denied' && (
+                  <p className="text-muted-foreground border-b px-4 py-2.5 text-xs">Desktop alerts are blocked. Allow notifications for this site in your browser settings, then reload.</p>
+                )}
                 <div className="max-h-80 overflow-y-auto">
                   {notifications.items.length === 0 && <p className="text-muted-foreground px-4 py-8 text-center text-sm">You're all caught up.</p>}
                   {notifications.items.map((n) => (
