@@ -13,7 +13,6 @@ import { useCurrentUser } from './hooks'
 import { formatDateTime, personName, timeAgo } from './format'
 import { useZoomPhone } from './zoom-phone'
 import VoicemailList from './voicemail-list'
-import MeetingButton from './meeting-button'
 
 const MISSED = /miss|no answer|busy|reject|cancel|voicemail|abandon|hang up/i
 // Zoom reports results like "no_answer"; show them as "No answer"
@@ -260,7 +259,6 @@ export default function CallsPanel({ link, phone }) {
       title={`Calls${state.items.length ? ` (${state.items.length})` : ''}`}
       action={
         <div className="flex items-center gap-1">
-          {state.zoomConfigured && <MeetingButton link={link} />}
           {canSync && (
             <Button variant="ghost" size="sm" onClick={sync} disabled={syncing} title="Pull the latest calls from Zoom">
               <RefreshCw className={cn(syncing && 'animate-spin')} /> Sync

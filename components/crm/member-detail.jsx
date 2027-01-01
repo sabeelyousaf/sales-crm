@@ -2,11 +2,12 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, ArrowRightLeft, CalendarClock, CheckCircle2, CircleDollarSign, History, KanbanSquare, PencilLine, Percent, PlusCircle, StickyNote, Trash2, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, CalendarClock, CheckCheck, CheckCircle2, CircleDollarSign, History, KanbanSquare, PencilLine, Percent, PlusCircle, StickyNote, Trash2, UserPlus, Wallet } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import StatCard from '@/components/stat-card'
 import { LEAD_STATUSES, ROLE_LABELS, formatMoney } from '@/lib/crm'
-import { ErrorBlock, NativeSelect, Pill } from './controls'
+import { ErrorBlock, Pill } from './controls'
+import MemberAnalytics from './member-analytics'
 import { MemberSkeleton } from './skeletons'
 import { DetailHeader } from './detail-layout'
 import { useRecord } from './hooks'
@@ -22,6 +23,7 @@ const KIND = {
   task_done: { icon: CheckCircle2, cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200' },
 }
 
+/** `empty` ({ icon, title, description }) replaces the list, centred in the card. */
 function ListCard({ title, href, linkLabel, empty, children }) {
   return (
     <Card className="gap-0 p-4">
@@ -33,7 +35,17 @@ function ListCard({ title, href, linkLabel, empty, children }) {
           </Link>
         )}
       </div>
-      {empty ? <p className="text-muted-foreground py-6 text-center text-sm">{empty}</p> : children}
+      {empty ? (
+        <div className="flex min-h-48 flex-1 flex-col items-center justify-center py-8 text-center">
+          <span className="bg-muted text-muted-foreground mb-3 flex size-12 items-center justify-center rounded-full">
+            <empty.icon className="size-6" aria-hidden="true" />
+          </span>
+          <p className="text-sm font-semibold">{empty.title}</p>
+          <p className="text-muted-foreground mt-1 max-w-56 text-xs">{empty.description}</p>
+        </div>
+      ) : (
+        children
+      )}
     </Card>
   )
 }
@@ -62,17 +74,7 @@ export default function MemberDetail({ id }) {
             <Pill value={member.isActive ? 'Active' : 'Inactive'} />
           </>
         }
-        actions={
-          <div className="flex items-center gap-3">
-            <span className="text-muted-foreground text-xs">Last active: {data.lastActive ? timeAgo(data.lastActive) : 'no activity yet'}</span>
-            <NativeSelect className="w-36" value={days} onChange={(e) => setDays(e.target.value)} aria-label="Reporting period">
-              <option value="7">Last 7 days</option>
-              <option value="30">Last 30 days</option>
-              <option value="90">Last 90 days</option>
-              <option value="365">Last 12 months</option>
-            </NativeSelect>
-          </div>
-        }
+        actions={<span className="text-muted-foreground text-xs">Last active: {data.lastActive ? timeAgo(data.lastActive) : 'no activity yet'}</span>}
       />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -109,8 +111,10 @@ export default function MemberDetail({ id }) {
         </div>
       </Card>
 
+      <MemberAnalytics id={id} days={days} onDays={setDays} />
+
       <div className="grid gap-4 xl:grid-cols-3">
-        <ListCard title="Open leads" href={`/leads?ownerId=${member.id}`} linkLabel="All their leads" empty={data.openLeads.length === 0 && 'No open leads.'}>
+        <ListCard title="Open leads" href={`/leads?ownerId=${member.id}`} linkLabel="All their leads" empty={data.openLeads.length === 0 && { icon: UserPlus, title: 'No open leads', description: 'Leads this person owns that are still in progress will appear here.' }}>
           {data.openLeads.map((l) => (
             <Link key={l.id} href={`/leads/${l.id}`} className="hover:bg-muted -mx-2 flex items-center gap-2 rounded-md border-b px-2 py-2 last:border-0">
               <span className="min-w-0 flex-1">
@@ -122,7 +126,7 @@ export default function MemberDetail({ id }) {
           ))}
         </ListCard>
 
-        <ListCard title="Open deals" href="/deals" linkLabel="Pipeline" empty={data.openDeals.length === 0 && 'No open deals.'}>
+        <ListCard title="Open deals" href="/deals" linkLabel="Pipeline" empty={data.openDeals.length === 0 && { icon: KanbanSquare, title: 'No open deals', description: 'Deals this person is working on will appear here.' }}>
           {data.openDeals.map((d) => (
             <Link key={d.id} href={`/deals/${d.id}`} className="hover:bg-muted -mx-2 flex items-center gap-2 rounded-md border-b px-2 py-2 last:border-0">
               <span className="min-w-0 flex-1">
@@ -137,7 +141,7 @@ export default function MemberDetail({ id }) {
           ))}
         </ListCard>
 
-        <ListCard title="Open tasks" href="/tasks" linkLabel="Tasks" empty={data.openTasks.length === 0 && 'No open tasks.'}>
+        <ListCard title="Open tasks" href="/tasks" linkLabel="Tasks" empty={data.openTasks.length === 0 && { icon: CheckCheck, title: 'No open tasks', description: 'Nothing is waiting. New follow-ups for this person will appear here.' }}>
           {data.openTasks.map((t) => {
             const link = t.deal ? `/deals/${t.deal.id}` : t.lead ? `/leads/${t.lead.id}` : t.contact ? `/contacts/${t.contact.id}` : null
             const label = t.deal?.title ?? t.lead?.name ?? (t.contact && personName(t.contact))
