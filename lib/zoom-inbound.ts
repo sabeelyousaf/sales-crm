@@ -23,8 +23,12 @@ export async function teamOf(userId: number) {
   return [userId, ...reports.map((r) => r.id)]
 }
 
-/** Saved in Zoom's own shape, so the daily copy simply overwrites it later. */
-async function saveMessage(sms: InboundSms, sender: string, company: string, at: Date) {
+/**
+ * Adds one text to the saved history and moves its conversation to the top.
+ * Saved in Zoom's own shape, so the daily copy simply overwrites it later.
+ * `sender` is the other person's number, whichever way the text went.
+ */
+export async function saveMessage(sms: InboundSms, sender: string, company: string, at: Date, direction: 'In' | 'Out' = 'In') {
   const sessionId = sms.session_id || `webhook-${company}-${sender}`
   await prisma.zoomRecord.createMany({
     skipDuplicates: true,
@@ -49,7 +53,7 @@ async function saveMessage(sms: InboundSms, sender: string, company: string, at:
         happenedAt: at,
         data: {
           message_id: sms.message_id,
-          direction: 'In',
+          direction,
           message: sms.message ?? '',
           date_time: at.toISOString(),
           sender: sms.sender,
@@ -58,6 +62,8 @@ async function saveMessage(sms: InboundSms, sender: string, company: string, at:
       },
     ],
   })
+  // Only the date: the daily copy compares the saved JSON to see what is new
+  await prisma.zoomRecord.updateMany({ where: { kind: 'sms_session', zoomId: sessionId, happenedAt: { lt: at } }, data: { happenedAt: at } })
 }
 
 async function ensureLead(phone: string, sender: string, company: string, name: string | undefined, at: Date) {

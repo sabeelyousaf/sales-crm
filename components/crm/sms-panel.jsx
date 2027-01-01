@@ -16,10 +16,10 @@ const MAX = 500
 const STEP = 30
 
 /** One list, oldest first; a message seen again replaces the earlier copy. */
-const merge = (current, incoming) =>
+export const merge = (current, incoming) =>
   [...new Map([...current, ...incoming].map((m) => [m.id, m])).values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 
-function dayLabel(iso) {
+export function dayLabel(iso) {
   const d = new Date(iso)
   const today = new Date()
   const yesterday = new Date(Date.now() - 86_400_000)
@@ -28,7 +28,7 @@ function dayLabel(iso) {
   return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' })
 }
 
-const time = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+export const time = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
 /** Zoom Phone SMS with this record's phone number. link: { leadId } | { contactId } | { dealId } */
 export default function SmsPanel({ link }) {
@@ -82,11 +82,16 @@ export default function SmsPanel({ link }) {
   const hasOlder = state.messages.length > visible || Boolean(state.cursor)
   const newestId = state.messages.at(-1)?.id
 
-  // Keep the newest message in view when one arrives
+  // The box opens at the latest message and stays there, whatever loads around
+  // it, until the reader scrolls up
+  const atBottom = useRef(true)
+  useLayoutEffect(() => {
+    atBottom.current = true // a new latest message is always brought into view
+  }, [newestId])
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [newestId])
+    if (el && atBottom.current && keepFromBottom.current === null) el.scrollTop = el.scrollHeight
+  }, [state.messages, visible])
 
   // After adding older messages, stay on the ones being read
   useLayoutEffect(() => {
@@ -175,7 +180,11 @@ export default function SmsPanel({ link }) {
         <>
           <div
             ref={scrollRef}
-            onScroll={(e) => e.currentTarget.scrollTop < 40 && showOlder()}
+            onScroll={(e) => {
+              const box = e.currentTarget
+              atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40
+              if (box.scrollTop < 40) showOlder()
+            }}
             className="bg-muted/30 mt-2 max-h-96 overflow-y-auto rounded-md border p-3"
           >
             {hasOlder && (

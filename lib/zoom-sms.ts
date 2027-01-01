@@ -6,6 +6,7 @@
 import { prisma } from './db'
 import { HttpError } from './access'
 import { mapLimit, zoomList, zoomPost } from './zoom'
+import { saveMessage } from './zoom-inbound'
 
 const DAY = 86_400_000
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
@@ -18,23 +19,18 @@ export function smsDigits(phone: string | null | undefined): string | null {
 }
 export const e164 = (digits: string) => `+${digits}`
 
-/**
- * US carrier keywords: a reply of STOP (etc.) opts the number out until it
- * texts START (etc.). Zoom then refuses to send to it.
- */
-const OPT_OUT = /^(stop|stopall|unsubscribe|cancel|end|quit|optout|opt out|revoke)[.!]*$/i
-const OPT_IN = /^(start|unstop|subscribe|yes|optin|opt in)[.!]*$/i
+/** US carrier opt-out keywords, such as STOP. */
+export const OPT_OUT_SQL = '^(stop|stopall|unsubscribe|cancel|end|quit|optout|opt out|revoke)[.!]*$'
+const OPT_OUT = new RegExp(OPT_OUT_SQL, 'i')
 
-/** True when the person's latest keyword reply was an opt-out. */
+/**
+ * True when the last thing the person sent was an opt-out. Anything they text
+ * afterwards brings the reply box back; Zoom still refuses the send if the
+ * carrier has them blocked (see sendSms).
+ */
 export function isOptedOut(messages: SmsMessage[]) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.direction !== 'in') continue
-    const text = m.body.trim()
-    if (OPT_OUT.test(text)) return true
-    if (OPT_IN.test(text)) return false
-  }
-  return false
+  const last = [...messages].reverse().find((m) => m.direction === 'in')
+  return Boolean(last && OPT_OUT.test(last.body.trim()))
 }
 
 export type SmsMessage = {
@@ -76,7 +72,7 @@ export async function smsSenderNumbers() {
 }
 
 /** One entry of Zoom's `sms_histories`, live or as stored in ZoomRecord. */
-function toMessage(m: any, sessionId: string, companyNumber: string | null): SmsMessage {
+export function toMessage(m: any, sessionId: string, companyNumber: string | null): SmsMessage {
   return {
     id: String(m.message_id),
     sessionId,
@@ -132,10 +128,10 @@ async function savedPage(digits: string, before?: Cursor) {
 }
 
 /**
- * The latest saved STOP / START style reply, however far back: opt-out must not
- * depend on which page is on screen.
+ * The person's latest saved message, however far back: opt-out must not depend
+ * on which page is on screen.
  */
-async function savedKeywordReplies(digits: string): Promise<SmsMessage[]> {
+async function savedLastReply(digits: string): Promise<SmsMessage[]> {
   const rows = await prisma.$queryRaw<{ sessionId: string; data: any }[]>`
     WITH s AS MATERIALIZED (
       SELECT DISTINCT s."zoomId"
@@ -150,7 +146,6 @@ async function savedKeywordReplies(digits: string): Promise<SmsMessage[]> {
       SELECT "happenedAt", "data" FROM "ZoomRecord" WHERE "kind" = 'sms_message' AND "parentId" = s."zoomId" OFFSET 0
     ) m
     WHERE m."data"->>'direction' = 'In'
-      AND trim(m."data"->>'message') ~* '^(stop|stopall|unsubscribe|cancel|end|quit|optout|opt out|revoke|start|unstop|subscribe|yes|optin|opt in)[.!]*$'
     ORDER BY m."happenedAt" DESC LIMIT 1`
   return rows.map((r) => toMessage(r.data, r.sessionId, null))
 }
@@ -168,7 +163,7 @@ export async function smsConversation(phone: string, { days = 90, savedOnly = fa
   if (!digits) return { messages: [] as SmsMessage[], cursor: null, optedOut: false }
   if (before) return { ...(await savedPage(digits, before)), optedOut: false }
 
-  const [saved, keywords] = await Promise.all([savedPage(digits), savedKeywordReplies(digits)])
+  const [saved, lastReply] = await Promise.all([savedPage(digits), savedLastReply(digits)])
   const live = savedOnly ? [] : await liveMessages(digits, days).catch((err) => {
     // Saved history is still worth showing when Zoom is unreachable
     if (!saved.messages.length) throw err
@@ -177,7 +172,7 @@ export async function smsConversation(phone: string, { days = 90, savedOnly = fa
   })
   // Live copies come last so they replace saved ones (fresher delivery status)
   const messages = oldestFirst([...new Map([...saved.messages, ...live].map((m) => [m.id, m])).values()])
-  const replies = oldestFirst([...keywords, ...live])
+  const replies = oldestFirst([...lastReply, ...live])
   return { messages, cursor: saved.cursor, optedOut: isOptedOut(replies) }
 }
 
@@ -238,11 +233,15 @@ export async function sendSms({ from, to, message }: { from: string; to: string;
   const sender = (await smsSenderNumbers()).find((n) => n.number === String(from).replace(/\D/g, ''))
   if (!sender) throw new HttpError(400, 'That number cannot send SMS', 'VALIDATION_ERROR')
   try {
-    return await zoomPost<{ message_id: string; session_id: string; date_time: string }>('/phone/sms/messages', {
+    const sent = await zoomPost<{ message_id: string; session_id: string; date_time: string }>('/phone/sms/messages', {
       sender: { phone_number: e164(sender.number), ...(sender.ownerId ? { user_id: sender.ownerId } : {}) },
       to_members: [{ phone_number: e164(toDigits) }],
       message: text,
     })
+    // The text has gone out, so a failed copy must not look like a failed send
+    const at = new Date(sent.date_time || Date.now())
+    await saveMessage({ ...sent, message: text }, toDigits, sender.number, at, 'Out').catch((err) => console.error('[sms] sent text not saved', err))
+    return sent
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     // Zoom answers with just the recipient's number when it has opted out (STOP)

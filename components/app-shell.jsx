@@ -52,6 +52,7 @@ export default function AppShell({ children }) {
   const [mounted, setMounted] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [notifications, setNotifications] = useState({ items: [], unread: 0 })
+  const [bellOpen, setBellOpen] = useState(false)
   // 'default' (not asked yet), 'granted', 'denied', or null where unsupported
   const [permission, setPermission] = useState(null)
   useEffect(() => {
@@ -133,6 +134,7 @@ export default function AppShell({ children }) {
 
   const name = user.displayName || user.email
   const openNotification = async (n) => {
+    setBellOpen(false) // closes at once, not after the read mark is saved
     if (!n.readAt) await api(`/api/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {})
     loadNotifications()
     if (n.linkUrl) router.push(n.linkUrl)
@@ -156,7 +158,7 @@ export default function AppShell({ children }) {
               {isDark ? <Sun className="size-5" /> : <Moon className="size-5" />}
             </Button>
 
-            <Popover>
+            <Popover open={bellOpen} onOpenChange={setBellOpen}>
               <PopoverTrigger asChild>
                 <Button variant="ghost" size="icon" className="relative" aria-label={`Notifications (${notifications.unread} unread)`}>
                   <Bell className="size-5" />
