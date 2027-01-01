@@ -2,8 +2,8 @@
  * Bell notifications for Zoom Phone events: incoming text, missed call, new
  * voicemail and failed text.
  *  - every active admin is told;
- *  - whoever holds the company number involved is told only when the other
- *    person is one of their own leads on that number.
+ *  - whoever holds the company number involved is always told, but sees the
+ *    lead's name and link only if they are allowed to open it.
  */
 import { prisma } from './db'
 import { digitsOf, numberHolders } from './numbers'
@@ -38,6 +38,12 @@ type Notice = {
   also?: (leads: LeadMatch[]) => Promise<number[]>
 }
 
+/** The holder and, for a manager, their reps: whose records the holder may open. */
+async function teamOf(userId: number) {
+  const reports = await prisma.user.findMany({ where: { managerId: userId }, select: { id: true } })
+  return [userId, ...reports.map((r) => r.id)]
+}
+
 async function notifyAbout({ type, phone, companyNumbers, key, message, fallbackName, importLead, also }: Notice) {
   const other = normalizePhone(phone)
   if (!other || !key) return 0
@@ -55,28 +61,37 @@ async function notifyAbout({ type, phone, companyNumbers, key, message, fallback
     numberHolders(),
     also ? also(leads) : Promise.resolve([] as number[]),
   ])
-  const recipients = new Map<number, LeadMatch | undefined>([...admins.map((a) => a.id), ...extra].map((id) => [id, leads[0]]))
-  for (const number of company) {
-    const holder = holders.get(number)
-    const own = leads.find((l) => l.ownerId === holder && l.companyNumber === number)
-    if (holder && own) recipients.set(holder, own)
+  const contacts = await contactsByPhone(other)
+  const number = `+${digitsOf(phone)}`
+  const notice = (userId: number, lead?: LeadMatch, contact?: { id: number; name: string }, hidden = false) => ({
+    userId,
+    type,
+    // A record they may not open must not give away its name either
+    message: message(hidden ? number : lead?.name || contact?.name || fallbackName || number),
+    linkUrl: lead
+      ? lead.convertedContactId ? `/contacts/${lead.convertedContactId}` : `/leads/${lead.id}`
+      : contact ? `/contacts/${contact.id}` : '/leads',
+  })
+  const recipients = new Map([...admins.map((a) => a.id), ...extra].map((id) => [id, notice(id, leads[0], contacts[0])]))
+
+  for (const companyNumber of company) {
+    const holder = holders.get(companyNumber)
+    if (!holder || admins.some((a) => a.id === holder)) continue
+    const visible = await teamOf(holder)
+    // Their own lead on this number first, then any of theirs or their team's
+    const lead =
+      leads.find((l) => l.ownerId === holder && l.companyNumber === companyNumber) ??
+      leads.find((l) => l.ownerId === holder) ??
+      leads.find((l) => visible.includes(l.ownerId))
+    const contact = lead ? undefined : contacts.find((c) => visible.includes(c.ownerId))
+    recipients.set(holder, notice(holder, lead, contact, !lead && !contact && leads.length + contacts.length > 0))
   }
   if (!recipients.size) return 0
 
   const claim = await prisma.importedKey.createMany({ data: [{ key: `${type}:${key}` }], skipDuplicates: true })
   if (!claim.count) return 0
 
-  const contact = leads.length ? undefined : (await contactsByPhone(other))[0]
-  const { count } = await prisma.notification.createMany({
-    data: [...recipients].map(([userId, lead]) => ({
-      userId,
-      type,
-      message: message(lead?.name || contact?.name || fallbackName || `+${digitsOf(phone)}`),
-      linkUrl: lead
-        ? lead.convertedContactId ? `/contacts/${lead.convertedContactId}` : `/leads/${lead.id}`
-        : contact ? `/contacts/${contact.id}` : '/leads',
-    })),
-  })
+  const { count } = await prisma.notification.createMany({ data: [...recipients.values()] })
   return count
 }
 
