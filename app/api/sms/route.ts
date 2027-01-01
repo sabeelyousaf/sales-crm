@@ -5,7 +5,7 @@ import { HttpError } from '@/lib/access'
 import { audit } from '@/lib/audit'
 import { assertEntityAccess, type EntityKind } from '@/lib/entities'
 import { isZoomConfigured } from '@/lib/zoom'
-import { isOptedOut, sendSms, smsConversation, smsDigits, smsSenderNumbers } from '@/lib/zoom-sms'
+import { sendSms, smsConversation, smsDigits, smsSenderNumbers } from '@/lib/zoom-sms'
 
 const KINDS = ['lead', 'contact', 'deal'] as const
 
@@ -24,22 +24,38 @@ function pickRecord(src: Record<string, unknown>) {
   return { kind, id }
 }
 
-/** SMS conversation with a lead / contact / deal's phone number: saved history plus recent texts live from Zoom. */
+/**
+ * SMS conversation with a lead / contact / deal's phone number: saved history
+ * plus recent texts live from Zoom. `saved=1` answers from the database alone,
+ * and `beforeAt` + `beforeId` (the `cursor` of an earlier answer) an older page.
+ */
 export const GET = route(async ({ request, user }) => {
-  const { kind, id } = pickRecord(Object.fromEntries(new URL(request.url).searchParams))
+  const params = Object.fromEntries(new URL(request.url).searchParams)
+  const { kind, id } = pickRecord(params)
   await assertEntityAccess(user, kind, id)
   if (!isZoomConfigured()) return okJson(request, { zoomConfigured: false, messages: [], senders: [] })
   const phone = await recordPhone(kind, id)
   if (!smsDigits(phone)) return okJson(request, { zoomConfigured: true, hasPhone: false, messages: [], senders: [] })
 
-  const [messages, senders] = await Promise.all([smsConversation(phone!), smsSenderNumbers()])
+  if (params.beforeAt) {
+    if (isNaN(Date.parse(params.beforeAt))) throw new HttpError(400, 'Invalid beforeAt', 'VALIDATION_ERROR')
+    const older = await smsConversation(phone!, { before: { at: params.beforeAt, id: params.beforeId || '' } })
+    return okJson(request, { messages: older.messages, cursor: older.cursor })
+  }
+  if (params.saved === '1') {
+    const saved = await smsConversation(phone!, { savedOnly: true })
+    return okJson(request, { zoomConfigured: true, hasPhone: true, partial: true, ...saved, senders: [] })
+  }
+
+  const [{ messages, cursor, optedOut }, senders] = await Promise.all([smsConversation(phone!), smsSenderNumbers()])
   // Reply from the number this person last texted with, if it can still send
   const last = [...messages].reverse().find((m) => m.companyNumber && senders.some((s) => s.number === m.companyNumber))
   return okJson(request, {
     zoomConfigured: true,
     hasPhone: true,
     messages,
-    optedOut: isOptedOut(messages),
+    cursor,
+    optedOut,
     senders: senders.map(({ number, label }) => ({ number, label })),
     defaultFrom: last?.companyNumber ?? senders[0]?.number ?? null, // senders are busiest-first
   })

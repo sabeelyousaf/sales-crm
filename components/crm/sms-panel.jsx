@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { BellOff, Loader2, MessageSquare, Paperclip, RefreshCw, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,12 @@ import { RowsSkeleton } from './skeletons'
 import { formatDateTime } from './format'
 
 const MAX = 500
+/** Messages shown at first, and added each time the reader scrolls to the top */
+const STEP = 30
+
+/** One list, oldest first; a message seen again replaces the earlier copy. */
+const merge = (current, incoming) =>
+  [...new Map([...current, ...incoming].map((m) => [m.id, m])).values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 
 function dayLabel(iso) {
   const d = new Date(iso)
@@ -33,26 +39,85 @@ export default function SmsPanel({ link }) {
   const [sending, setSending] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const scrollRef = useRef(null)
+  const [visible, setVisible] = useState(STEP)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const olderBusy = useRef(false)
+  // Distance from the bottom to restore after older messages are added above
+  const keepFromBottom = useRef(null)
+  // `cursor` marks where the saved history continues; null once it is all here
+  const apply = useCallback((data) => {
+    setState((s) => ({
+      loading: false,
+      error: null,
+      hasPhone: true,
+      ...data,
+      messages: merge(s.messages, data.messages),
+      // Older pages already fetched must not be asked for again
+      cursor: s.olderLoaded ? s.cursor : data.cursor,
+      olderLoaded: s.olderLoaded,
+    }))
+  }, [])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ savedFirst = false } = {}) => {
     try {
+      if (savedFirst) {
+        // Saved history shows at once; Zoom is then asked for anything newer
+        const saved = await api('/api/sms', { query: { ...JSON.parse(key), saved: 1 } })
+        if (saved.messages.length) apply(saved)
+      }
       const data = await api('/api/sms', { query: JSON.parse(key) })
-      setState({ loading: false, error: null, hasPhone: true, ...data })
+      apply(data)
       setFrom((f) => f || data.defaultFrom || '')
     } catch (err) {
-      setState((s) => ({ ...s, loading: false, error: err.message || 'Could not load messages' }))
+      // Saved messages already on screen stay there
+      setState((s) => (s.partial ? { ...s, partial: false, zoomFailed: true } : { ...s, loading: false, error: err.message || 'Could not load messages' }))
     }
-  }, [key])
+  }, [key, apply])
 
   useEffect(() => {
-    load()
+    load({ savedFirst: true })
   }, [load])
 
-  // Keep the newest message in view
-  useEffect(() => {
+  const shown = state.messages.slice(-visible)
+  const hasOlder = state.messages.length > visible || Boolean(state.cursor)
+  const newestId = state.messages.at(-1)?.id
+
+  // Keep the newest message in view when one arrives
+  useLayoutEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [state.messages])
+  }, [newestId])
+
+  // After adding older messages, stay on the ones being read
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && keepFromBottom.current !== null) el.scrollTop = el.scrollHeight - keepFromBottom.current
+    keepFromBottom.current = null
+  }, [visible, state.messages.length])
+
+  const showOlder = async () => {
+    const el = scrollRef.current
+    if (!el || olderBusy.current || !hasOlder) return
+    // Messages already fetched are shown before asking the server for more
+    if (state.messages.length > visible) {
+      keepFromBottom.current = el.scrollHeight - el.scrollTop
+      setVisible((v) => v + STEP)
+      return
+    }
+    olderBusy.current = true
+    setLoadingOlder(true)
+    try {
+      const page = await api('/api/sms', { query: { ...JSON.parse(key), beforeAt: state.cursor.at, beforeId: state.cursor.id } })
+      keepFromBottom.current = el.scrollHeight - el.scrollTop
+      setState((s) => ({ ...s, messages: merge(page.messages, s.messages), cursor: page.cursor, olderLoaded: true }))
+      setVisible((v) => v + page.messages.length)
+    } catch (err) {
+      toast.error(err.message || 'Could not load older messages')
+    } finally {
+      olderBusy.current = false
+      setLoadingOlder(false)
+    }
+  }
 
   const refresh = async () => {
     setRefreshing(true)
@@ -88,7 +153,7 @@ export default function SmsPanel({ link }) {
   let lastDay = null
   return (
     <InfoCard
-      title={`Text messages${state.messages.length ? ` (${state.messages.length})` : ''}`}
+      title="Text messages"
       action={
         state.hasPhone &&
         state.zoomConfigured && (
@@ -108,7 +173,17 @@ export default function SmsPanel({ link }) {
         <p className="text-muted-foreground py-4 text-sm">Add a phone number to text this person.</p>
       ) : (
         <>
-          <div ref={scrollRef} className="bg-muted/30 mt-2 max-h-96 overflow-y-auto rounded-md border p-3">
+          <div
+            ref={scrollRef}
+            onScroll={(e) => e.currentTarget.scrollTop < 40 && showOlder()}
+            className="bg-muted/30 mt-2 max-h-96 overflow-y-auto rounded-md border p-3"
+          >
+            {hasOlder && (
+              <button type="button" onClick={showOlder} disabled={loadingOlder} className="text-muted-foreground hover:text-foreground mb-2 flex w-full items-center justify-center gap-2 text-xs">
+                {loadingOlder ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+              </button>
+            )}
             {state.messages.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-6 text-center">
                 <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
@@ -118,7 +193,7 @@ export default function SmsPanel({ link }) {
               </div>
             ) : (
               <ol className="space-y-2">
-                {state.messages.map((m) => {
+                {shown.map((m) => {
                   const day = dayLabel(m.at)
                   const showDay = day !== lastDay
                   lastDay = day
@@ -154,7 +229,13 @@ export default function SmsPanel({ link }) {
             )}
           </div>
 
-          {state.optedOut ? (
+          {state.partial ? (
+            <p className="text-muted-foreground mt-2 flex items-center gap-2 text-xs">
+              <Loader2 className="size-3.5 animate-spin" /> Checking Zoom for newer messages…
+            </p>
+          ) : state.zoomFailed ? (
+            <p className="text-muted-foreground mt-2 text-xs">Showing saved messages. Zoom could not be reached; use Refresh to try again.</p>
+          ) : state.optedOut ? (
             <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
               <BellOff className="mt-0.5 size-4 shrink-0" />
               <span>
