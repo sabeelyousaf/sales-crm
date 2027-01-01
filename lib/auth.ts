@@ -2,7 +2,16 @@ import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
 import { prisma } from './db'
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me'
+/**
+ * The key that signs logins. Production has no fallback: a value written in the
+ * code would let anyone sign in as an admin. Read when used, so builds work without it.
+ */
+function jwtSecret() {
+  const secret = process.env.JWT_SECRET
+  if (secret) return secret
+  if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET is not set')
+  return 'dev-secret-change-me'
+}
 
 import type { AppRole } from './crm'
 
@@ -35,12 +44,12 @@ export function createSessionToken(user: SessionUser) {
     email: user.email,
     role: user.role,
   }
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' })
+  return jwt.sign(payload, jwtSecret(), { expiresIn: '7d' })
 }
 
 export function verifySessionToken(token: string): JwtPayload | null {
   try {
-    const p = jwt.verify(token, JWT_SECRET) as Record<string, unknown>
+    const p = jwt.verify(token, jwtSecret()) as Record<string, unknown>
     if (p.typ != null) return null
     if (
       typeof p.uid !== 'number' ||
@@ -63,12 +72,12 @@ type TwoFaSetupJwt = { typ: typeof TWO_FA_SETUP_TYP; uid: number; secret: string
 
 export function create2faPendingToken(userId: number) {
   const payload: TwoFaPendingJwt = { typ: TWO_FA_PENDING_TYP, uid: userId }
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '5m' })
+  return jwt.sign(payload, jwtSecret(), { expiresIn: '5m' })
 }
 
 export function verify2faPendingToken(token: string): TwoFaPendingJwt | null {
   try {
-    const p = jwt.verify(token, JWT_SECRET) as TwoFaPendingJwt
+    const p = jwt.verify(token, jwtSecret()) as TwoFaPendingJwt
     if (p.typ !== TWO_FA_PENDING_TYP || typeof p.uid !== 'number') return null
     return p
   } catch {
@@ -78,12 +87,12 @@ export function verify2faPendingToken(token: string): TwoFaPendingJwt | null {
 
 export function create2faSetupToken(userId: number, secret: string) {
   const payload: TwoFaSetupJwt = { typ: TWO_FA_SETUP_TYP, uid: userId, secret }
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '15m' })
+  return jwt.sign(payload, jwtSecret(), { expiresIn: '15m' })
 }
 
 export function verify2faSetupToken(token: string): TwoFaSetupJwt | null {
   try {
-    const p = jwt.verify(token, JWT_SECRET) as TwoFaSetupJwt
+    const p = jwt.verify(token, jwtSecret()) as TwoFaSetupJwt
     if (p.typ !== TWO_FA_SETUP_TYP || typeof p.uid !== 'number' || typeof p.secret !== 'string') return null
     return p
   } catch {
