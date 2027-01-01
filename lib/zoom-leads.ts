@@ -51,21 +51,27 @@ async function existingPhonesAndEmails() {
 /**
  * Claims keys atomically (INSERT … ON CONFLICT DO NOTHING RETURNING), then
  * creates leads only for the keys this run won, so parallel runs (cron +
- * webhook) never create the same lead twice.
+ * webhook) never create the same lead twice. Claim and leads commit together,
+ * so whoever waits on a key sees the lead as soon as it gets past.
  */
 async function createLeads(candidates: Candidate[], dryRun: boolean) {
   if (dryRun || !candidates.length) return 0
   let created = 0
   for (let i = 0; i < candidates.length; i += 500) {
     const chunk = candidates.slice(i, i + 500)
-    const won = await prisma.$queryRaw<{ key: string }[]>`
-      INSERT INTO "ImportedKey" ("key") SELECT unnest(${chunk.map((c) => c.key)}::text[])
-      ON CONFLICT ("key") DO NOTHING RETURNING "key"`
-    const wonKeys = new Set(won.map((w) => w.key))
-    const data = chunk
-      .filter((c) => wonKeys.has(c.key))
-      .map(({ name, phone, email, source, ownerId, companyNumber, createdAt }) => ({ createdAt, name, phone: phone ?? null, email: email ?? null, source, ownerId, companyNumber: companyNumber ?? null, status: 'New' }))
-    if (data.length) created += (await prisma.lead.createMany({ data })).count
+    created += await prisma.$transaction(
+      async (tx) => {
+        const won = await tx.$queryRaw<{ key: string }[]>`
+          INSERT INTO "ImportedKey" ("key") SELECT unnest(${chunk.map((c) => c.key)}::text[])
+          ON CONFLICT ("key") DO NOTHING RETURNING "key"`
+        const wonKeys = new Set(won.map((w) => w.key))
+        const data = chunk
+          .filter((c) => wonKeys.has(c.key))
+          .map(({ name, phone, email, source, ownerId, companyNumber, createdAt }) => ({ createdAt, name, phone: phone ?? null, email: email ?? null, source, ownerId, companyNumber: companyNumber ?? null, status: 'New' }))
+        return data.length ? (await tx.lead.createMany({ data })).count : 0
+      },
+      { timeout: 60_000 },
+    )
   }
   return created
 }

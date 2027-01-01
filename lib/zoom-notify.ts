@@ -8,6 +8,7 @@
 import { prisma } from './db'
 import { digitsOf, numberHolders } from './numbers'
 import { normalizePhone } from './phone'
+import { keepInboundSms, teamOf, type InboundSms } from './zoom-inbound'
 
 export type LeadMatch = { id: number; name: string; ownerId: number; companyNumber: string | null; convertedContactId: number | null }
 
@@ -32,29 +33,16 @@ type Notice = {
   key: string | undefined
   message: (name: string) => string
   fallbackName?: string
-  /** Creates or tags the lead when none exists on the company number yet */
-  importLead?: () => Promise<unknown>
   /** Users to tell besides admins and the number holder */
   also?: (leads: LeadMatch[]) => Promise<number[]>
 }
 
-/** The holder and, for a manager, their reps: whose records the holder may open. */
-async function teamOf(userId: number) {
-  const reports = await prisma.user.findMany({ where: { managerId: userId }, select: { id: true } })
-  return [userId, ...reports.map((r) => r.id)]
-}
-
-async function notifyAbout({ type, phone, companyNumbers, key, message, fallbackName, importLead, also }: Notice) {
+async function notifyAbout({ type, phone, companyNumbers, key, message, fallbackName, also }: Notice) {
   const other = normalizePhone(phone)
   if (!other || !key) return 0
   const company = companyNumbers.map(digitsOf).filter(Boolean)
 
-  let leads = await leadsByPhone(other)
-  if (importLead && !leads.some((l) => l.companyNumber && company.includes(l.companyNumber))) {
-    // Without the lead the admins can still be told, so a failed import is not fatal
-    await importLead().catch((err) => console.error('[zoom notify] lead import failed', err))
-    leads = await leadsByPhone(other)
-  }
+  const leads = await leadsByPhone(other)
 
   const [admins, holders, extra] = await Promise.all([
     prisma.user.findMany({ where: { role: 'ADMIN', isActive: true }, select: { id: true } }),
@@ -106,16 +94,18 @@ type Sms = { message_id?: string; message?: string; sender?: Party; to_members?:
 type MissedCall = { call_id?: string; caller?: { phone_number?: string }; callee?: { phone_number?: string }; redirect_forwarded_by?: { phone_number?: string } }
 export type Voicemail = { id?: string; caller_number?: string; caller_name?: string; callee_number?: string; callee_did_number?: string; date_time?: string; duration?: number; download_url?: string }
 
-export const notifyIncomingSms = (sms: Sms, importLead: () => Promise<unknown>) =>
-  notifyAbout({
+/** Saves the text and its lead first, so the alert can open them. */
+export const notifyIncomingSms = async (sms: InboundSms) => {
+  await keepInboundSms(sms)
+  return notifyAbout({
     type: 'sms_received',
     phone: sms.sender?.phone_number,
     companyNumbers: (sms.to_members ?? []).map((m) => m.phone_number),
     key: sms.message_id,
     message: (name) => `New text from ${name}: "${preview(sms.message)}"`,
     fallbackName: sms.sender?.display_name,
-    importLead,
   })
+}
 
 export const notifyMissedCall = (call: MissedCall) =>
   notifyAbout({

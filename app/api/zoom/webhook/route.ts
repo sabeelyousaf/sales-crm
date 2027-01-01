@@ -88,7 +88,7 @@ export async function POST(request: Request) {
   } else if (name.startsWith('phone.sms_') && /received/.test(name)) {
     after(async () => {
       try {
-        await notifyIncomingSms(object, () => createLeadsFromSms({ days: 1 }))
+        await notifyIncomingSms(object)
         await createLeadsFromSms({ days: 1 })
       } catch (err) {
         console.error('[zoom webhook] sms import failed', err)
