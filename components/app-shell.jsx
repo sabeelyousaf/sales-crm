@@ -114,7 +114,7 @@ export default function AppShell({ children }) {
     api('/api/auth/me')
       .then(({ user: fresh }) => {
         if (!fresh) return signOut()
-        if (fresh.role !== user?.role) dispatch(setCredentials({ token, user: { ...user, ...fresh } }))
+        if (['role', 'displayName', 'avatarUrl'].some((k) => (fresh[k] ?? null) !== (user?.[k] ?? null))) dispatch(setCredentials({ token, user: { ...user, ...fresh } }))
       })
       .catch(() => {})
     loadNotifications()
@@ -206,7 +206,7 @@ export default function AppShell({ children }) {
               <DropdownMenuTrigger asChild>
                 <button className="hover:bg-muted ml-1 flex items-center gap-2.5 rounded-lg py-1 pr-2 pl-1" aria-label="Account menu">
                   <Avatar className="size-8">
-                    {user.avatarUrl && <AvatarImage src={user.avatarUrl} alt="" />}
+                    {user.avatarUrl && <AvatarImage src={user.avatarUrl} alt="" className="object-cover" />}
                     <AvatarFallback className="bg-primary text-primary-foreground text-xs font-semibold">{name.slice(0, 2).toUpperCase()}</AvatarFallback>
                   </Avatar>
                   <span className="hidden text-left sm:block">
