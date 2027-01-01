@@ -10,7 +10,7 @@ import { mailer, buildUserCredentialsEmailHtml } from '@/lib/email'
 import { userSelect, assertValidManager } from '@/lib/users'
 
 // Everyone can list the users inside their scope (needed for assignment dropdowns);
-// only admins see the whole organisation.
+// only admins see the whole organisation. Managers may add reps to their own team.
 export const GET = route(async ({ request, user }) => {
   const { sp, page, limit, skip } = pagination(request)
   const ids = await visibleUserIds(user)
@@ -39,8 +39,10 @@ export const POST = route(async ({ request, user }) => {
   const body = await readBody(request)
   const email = str(body.email)?.toLowerCase()
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'A valid email is required', 'VALIDATION_ERROR')
-  const role = oneOf(body.role ?? 'SALES_REP', ROLES, 'Role')
-  const managerId = body.managerId ? Number(body.managerId) : null
+  // A manager always creates a rep under themselves, whatever the request says
+  const isManager = user.role === 'SALES_MANAGER'
+  const role = isManager ? 'SALES_REP' : oneOf(body.role ?? 'SALES_REP', ROLES, 'Role')
+  const managerId = isManager ? user.id : body.managerId ? Number(body.managerId) : null
   await assertValidManager(managerId)
 
   const generated = !body.password
@@ -77,10 +79,10 @@ export const POST = route(async ({ request, user }) => {
     }
   }
 
-  // The generated password is returned once so the admin can pass it on if email is not configured.
+  // The generated password is returned once so whoever added the user can pass it on if email is not configured.
   return okJson(
     request,
     { user: created, emailed, temporaryPassword: generated && !emailed ? password : undefined },
     { statusCode: 201, message: 'User created' },
   )
-}, ['ADMIN'])
+}, ['ADMIN', 'SALES_MANAGER'])

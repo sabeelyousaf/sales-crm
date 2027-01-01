@@ -8,11 +8,20 @@ import { audit } from '@/lib/audit'
 import { userSelect, assertValidManager } from '@/lib/users'
 import { releaseNumbers } from '@/lib/numbers'
 
+/** Admins edit anyone; managers only the reps who report to them, and never their role or manager. */
 export const PATCH = route<{ id: string }>(async ({ request, user, params }) => {
   const id = parseId(params.id)
   const body = await readBody(request)
   const target = await prisma.user.findUnique({ where: { id } })
   if (!target) throw new HttpError(404, 'User not found', 'NOT_FOUND')
+
+  if (user.role === 'SALES_MANAGER') {
+    if (target.managerId !== user.id || target.role !== 'SALES_REP') {
+      throw new HttpError(403, 'You can only edit your own team members', 'FORBIDDEN')
+    }
+    const moves = ('role' in body && body.role !== target.role) || ('managerId' in body && Number(body.managerId) !== user.id)
+    if (moves) throw new HttpError(403, 'Only an admin can change a role or manager', 'FORBIDDEN')
+  }
 
   const data: Record<string, unknown> = {}
   const changes: string[] = []
@@ -57,4 +66,4 @@ export const PATCH = route<{ id: string }>(async ({ request, user, params }) => 
   }
   await audit(user, 'update', 'User', id, `Updated ${target.email}${changes.length ? `: ${changes.join(', ')}` : ''}`)
   return okJson(request, updated, { message: 'User updated' })
-}, ['ADMIN'])
+}, ['ADMIN', 'SALES_MANAGER'])

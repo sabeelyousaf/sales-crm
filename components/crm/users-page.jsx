@@ -25,6 +25,9 @@ export default function UsersPage() {
   const router = useRouter()
   const me = useCurrentUser()
   const isAdmin = me?.role === 'ADMIN'
+  const isManager = me?.role === 'SALES_MANAGER'
+  // Managers add and edit their own reps; the server enforces the same rule
+  const canEdit = (u) => isAdmin || (isManager && u.managerId === me.id && u.role === 'SALES_REP')
   const [filters, setFilters] = useState({ search: '', role: 'all', status: 'all', page: 1 })
   const set = (patch) => setFilters((f) => ({ ...f, page: 1, ...patch }))
   const { items, total, loading, error, reload } = useList('/api/users', { pageSize: PAGE_SIZE, ...filters })
@@ -36,8 +39,12 @@ export default function UsersPage() {
   const fields = (editing) => [
     { name: 'displayName', label: 'Full name', required: true },
     ...(editing ? [] : [{ name: 'email', label: 'Email', type: 'email', required: true }]),
-    { name: 'role', label: 'Role', type: 'select', required: true, options: roleOptions, hint: 'Admins manage everything. Managers see their team. Reps see their own records.' },
-    { name: 'managerId', label: 'Reports to', type: 'select', placeholder: 'No manager', options: managerOptions.filter((o) => o.value !== String(dialog.user?.id)), hint: 'Not used for Admins.' },
+    ...(isAdmin
+      ? [
+          { name: 'role', label: 'Role', type: 'select', required: true, options: roleOptions, hint: 'Admins manage everything. Managers see their team. Reps see their own records.' },
+          { name: 'managerId', label: 'Reports to', type: 'select', placeholder: 'No manager', options: managerOptions.filter((o) => o.value !== String(dialog.user?.id)), hint: 'Not used for Admins.' },
+        ]
+      : []),
     { name: 'jobTitle', label: 'Job title' },
     { name: 'phone', label: 'Phone', type: 'tel' },
     {
@@ -51,7 +58,8 @@ export default function UsersPage() {
   ]
 
   const save = async (values) => {
-    const body = { ...values, managerId: values.managerId || null, password: values.password || undefined }
+    // A manager's form has no role or manager; the server sets them
+    const body = { ...values, managerId: isAdmin ? values.managerId || null : undefined, role: isAdmin ? values.role : undefined, password: values.password || undefined }
     if (dialog.user) {
       await api(`/api/users/${dialog.user.id}`, { method: 'PATCH', body })
       toast.success('User updated')
@@ -69,9 +77,9 @@ export default function UsersPage() {
     <>
       <PageToolbar
         actions={
-          isAdmin && (
+          (isAdmin || isManager) && (
             <Button onClick={() => setDialog({ open: true, user: null })}>
-              <Plus /> New user
+              <Plus /> {isAdmin ? 'New user' : 'Add team member'}
             </Button>
           )
         }
@@ -92,7 +100,13 @@ export default function UsersPage() {
         </NativeSelect>
       </PageToolbar>
 
-      {!isAdmin && <p className="text-muted-foreground mb-3 text-sm">You can see your team here and open anyone's activity. Only admins can add or change users.</p>}
+      {isManager && (
+        <p className="text-muted-foreground mb-3 text-sm">
+          People you add join your team as Sales Reps. Give them numbers under{' '}
+          <Link href="/numbers" className="underline">Phone Numbers</Link>, or select leads under{' '}
+          <Link href="/leads" className="underline">Leads</Link> to assign them.
+        </p>
+      )}
 
       <Card className="gap-0 p-2">
         {error ? (
@@ -142,7 +156,7 @@ export default function UsersPage() {
                         <Activity />
                       </Link>
                     </Button>
-                    {isAdmin && (
+                    {canEdit(u) && (
                       <Button variant="ghost" size="icon-sm" onClick={() => setDialog({ open: true, user: u })} aria-label={`Edit ${u.email}`} title="Edit user">
                         <Pencil />
                       </Button>
@@ -165,7 +179,7 @@ export default function UsersPage() {
       <FormDialog
         open={dialog.open}
         onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
-        title={dialog.user ? `Edit ${dialog.user.displayName || dialog.user.email}` : 'New user'}
+        title={dialog.user ? `Edit ${dialog.user.displayName || dialog.user.email}` : isAdmin ? 'New user' : 'Add team member'}
         fields={fields(Boolean(dialog.user))}
         initial={dialog.user ? { ...dialog.user, managerId: dialog.user.managerId ? String(dialog.user.managerId) : '', password: '' } : { role: 'SALES_REP', isActive: true }}
         submitLabel={dialog.user ? 'Save changes' : 'Create user'}
