@@ -1,9 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Hash, Loader2, MessagesSquare, Search, SquarePen, UserRound, UsersRound } from 'lucide-react'
+import { CalendarDays, Hash, Loader2, MessagesSquare, Search, SquarePen, UserRound, UsersRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { api } from '@/lib/api-client'
 import { LEAD_STATUSES } from '@/lib/crm'
 import { formatPhone } from '@/lib/phone'
@@ -12,9 +14,10 @@ import { useAssignableUsers, useCurrentUser, useList } from './hooks'
 import ChatCompose from './chat-compose'
 import ChatThread from './chat-thread'
 import { ErrorBlock, NativeSelect, Pill, SearchInput } from './controls'
-import { personName } from './format'
+import { dayStart, formatDate, personName, recentMonths } from './format'
 import { RowsSkeleton } from './skeletons'
 import { dayLabel, time } from './sms-panel'
+import { ConnectZoom, useZoomResult } from './zoom-connect'
 
 const NUMBER_KEY = 'chatsNumber'
 const REFRESH_MS = 20_000
@@ -23,6 +26,9 @@ const REPLIES = [
   { value: 'needed', label: 'Needs reply' },
   { value: 'sent', label: 'Replied' },
 ]
+
+/** Days become instants, so a day means the viewer's own day */
+const toQuery = (f) => ({ ...f, from: dayStart(f.from), to: dayStart(f.to, 1) })
 
 /** Imported leads are named after their number; show just the number, formatted. */
 export const chatName = (chat) => (chat.lead && !/^zoom (sms|caller) \+?\d/i.test(chat.lead.name) ? chat.lead.name : formatPhone(chat.phone))
@@ -46,6 +52,66 @@ function Centered({ icon: Icon, title, description, children }) {
       <p className="text-muted-foreground mt-1 max-w-64 text-xs">{description}</p>
       {children}
     </div>
+  )
+}
+
+/** Month shortcut plus from / to days, matched against each chat's latest message. */
+function DateFilter({ from, to, onChange }) {
+  const months = recentMonths()
+  const month = months.find((m) => m.from === from && m.to === to)
+  const day = (v) => formatDate(dayStart(v))
+  const label = month ? month.label : from && to ? `${day(from)} – ${day(to)}` : from ? `From ${day(from)}` : to ? `Until ${day(to)}` : 'Any date'
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Dates: ${label}`}
+          className={cn(
+            'flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs shadow-xs transition-colors',
+            from || to ? 'bg-primary text-primary-foreground border-transparent' : 'dark:bg-input/30 hover:bg-muted bg-white',
+          )}
+        >
+          <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{label}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 space-y-3">
+        <label className="block space-y-1 text-xs font-medium">
+          <span>Month</span>
+          <NativeSelect
+            value={month?.value ?? ''}
+            onChange={(e) => {
+              const m = months.find((x) => x.value === e.target.value)
+              onChange({ from: m?.from ?? '', to: m?.to ?? '' })
+            }}
+          >
+            <option value="">{(from || to) && !month ? 'Custom dates' : 'All months'}</option>
+            {months.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="min-w-0 space-y-1 text-xs font-medium">
+            <span>From</span>
+            <Input type="date" className="px-2" value={from} max={to || undefined} onChange={(e) => onChange({ from: e.target.value, to })} />
+          </label>
+          <label className="min-w-0 space-y-1 text-xs font-medium">
+            <span>To</span>
+            <Input type="date" className="px-2" value={to} min={from || undefined} onChange={(e) => onChange({ from, to: e.target.value })} />
+          </label>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-muted-foreground text-[11px]">By each chat&apos;s latest message</p>
+          <Button size="sm" variant="ghost" disabled={!from && !to} onClick={() => onChange({ from: '', to: '' })}>
+            Clear
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -98,9 +164,10 @@ function NewChat({ open, onOpenChange, onPick }) {
 
 export default function ChatsPage() {
   const me = useCurrentUser()
+  useZoomResult()
   const [numbers, setNumbers] = useState({ loading: true, error: null, items: [] })
   const [number, setNumber] = useState('')
-  const [filters, setFilters] = useState({ search: '', status: '', reply: '' })
+  const [filters, setFilters] = useState({ search: '', status: '', reply: '', from: '', to: '' })
   const [list, setList] = useState({ loading: true, error: null, items: [], cursor: null })
   const [loadingMore, setLoadingMore] = useState(false)
   const [active, setActive] = useState(null)
@@ -126,7 +193,7 @@ export default function ChatsPage() {
     const id = ++run.current
     setList((s) => ({ ...s, loading: true, error: null }))
     try {
-      const page = await api('/api/chats', { query: { number, ...filters } })
+      const page = await api('/api/chats', { query: { number, ...toQuery(filters) } })
       if (id === run.current) setList({ loading: false, error: null, ...page })
     } catch (err) {
       if (id === run.current) setList({ loading: false, error: err.message || 'Could not load chats', items: [], cursor: null })
@@ -136,7 +203,7 @@ export default function ChatsPage() {
   /** Brings new texts to the top without losing the pages already scrolled through. */
   const refresh = useCallback(async () => {
     const id = run.current
-    const page = await api('/api/chats', { query: { number, ...filters } }).catch(() => null)
+    const page = await api('/api/chats', { query: { number, ...toQuery(filters) } }).catch(() => null)
     if (!page || id !== run.current) return
     setList((s) => {
       if (!page.cursor) return { ...s, ...page }
@@ -161,7 +228,7 @@ export default function ChatsPage() {
     setLoadingMore(true)
     const id = run.current
     try {
-      const page = await api('/api/chats', { query: { number, ...filters, beforeAt: list.cursor.at, beforeId: list.cursor.id } })
+      const page = await api('/api/chats', { query: { number, ...toQuery(filters), beforeAt: list.cursor.at, beforeId: list.cursor.id } })
       if (id === run.current) {
         setList((s) => {
           const have = new Set(s.items.map((c) => c.phone))
@@ -205,7 +272,7 @@ export default function ChatsPage() {
     setActive(null)
     setComposing(true)
   }
-  const filtered = Boolean(filters.search || filters.status || filters.reply)
+  const filtered = Boolean(filters.search || filters.status || filters.reply || filters.from || filters.to)
   let lastDay = null
 
   return (
@@ -228,7 +295,7 @@ export default function ChatsPage() {
               disabled={!current?.canSend}
               onClick={() => setPicking(true)}
               aria-label="New message"
-              title={current?.canSend ? 'New message' : 'Zoom does not let the CRM send from this number'}
+              title={current?.canSend ? 'New message' : 'This number can only receive texts here'}
             >
               <SquarePen />
             </Button>
@@ -243,6 +310,7 @@ export default function ChatsPage() {
               {[current.email || current.label, current.holder && `held by ${personName(current.holder)}`].filter(Boolean).join(' · ')}
             </p>
           )}
+          {current?.canConnect && <ConnectZoom n={current} page="chats" className="w-full" />}
           <SearchInput value={filters.search} onChange={(search) => setFilters((f) => ({ ...f, search }))} placeholder="Search name or number" className="sm:w-full [&_input]:rounded-full" />
           <div className="flex items-center gap-1.5">
             {REPLIES.map((r) => (
@@ -259,7 +327,10 @@ export default function ChatsPage() {
                 {r.label}
               </button>
             ))}
-            <NativeSelect className="ml-auto h-7 w-auto min-w-0 rounded-full px-2 text-xs" value={filters.status} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))} aria-label="Lead status">
+          </div>
+          <div className="flex items-center gap-1.5">
+            <DateFilter from={filters.from} to={filters.to} onChange={(range) => setFilters((f) => ({ ...f, ...range }))} />
+            <NativeSelect className="h-7 w-auto min-w-0 shrink-0 rounded-full px-2 text-xs" value={filters.status} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))} aria-label="Lead status">
               <option value="">Any status</option>
               {LEAD_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -346,7 +417,7 @@ export default function ChatsPage() {
         {composing ? (
           <ChatCompose key={number} number={number} onBack={() => setComposing(false)} onSent={refresh} onOpen={startChat} />
         ) : active ? (
-          <ChatThread key={`${number}-${active.phone}`} chat={active} number={number} canSend={Boolean(current?.canSend)} onBack={() => setActive(null)} onSent={refresh} />
+          <ChatThread key={`${number}-${active.phone}`} chat={active} number={number} canSend={Boolean(current?.canSend)} connect={current?.canConnect ? <ConnectZoom n={current} page="chats" /> : null} onBack={() => setActive(null)} onSent={refresh} />
         ) : (
           <Centered icon={MessagesSquare} title="Select a chat" description="Choose a conversation on the left to read and reply.">
             {canCompose && (

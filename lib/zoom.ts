@@ -60,10 +60,11 @@ export async function zoomDownload(url: string): Promise<Response> {
   return fetch(url, { headers: { Authorization: `Bearer ${await getToken()}` }, cache: 'no-store', redirect: 'follow' })
 }
 
-export async function zoomPost<T = any>(path: string, body: unknown): Promise<T> {
+/** `token` acts as one connected login (lib/zoom-oauth.ts) instead of the account. */
+export async function zoomPost<T = any>(path: string, body: unknown, token?: string): Promise<T> {
   const res = await fetch(API + path, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${await getToken()}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${token ?? (await getToken())}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     cache: 'no-store',
   })

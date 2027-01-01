@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { isZoomConfigured, zoomGet } from '@/lib/zoom'
 import { archiveZoom } from '@/lib/zoom-archive'
 import { runZoomImport } from '@/lib/zoom-import'
+import { keepLoginsAlive } from '@/lib/zoom-oauth'
 
 export const maxDuration = 300
 
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
   }
   if (!isZoomConfigured()) return okJson(request, { skipped: 'Zoom is not configured' })
   const started = Date.now()
+  await keepLoginsAlive().catch((err) => console.error('[zoom cron] logins not renewed', err))
   const imported = await runZoomImport({ days: 3 })
   const archive = await archiveZoom(
     { get: zoomGet, query: (sql, ...params) => prisma.$queryRawUnsafe(sql, ...params), log: console.log, stop: () => Date.now() - started > 240_000 },

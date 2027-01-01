@@ -19,7 +19,7 @@ const MAX = 500
 const REFRESH_MS = 8_000
 
 /** One conversation: the latest 20 messages, older ones on scrolling up, and the reply box. */
-export default function ChatThread({ chat, number, canSend, onBack, onSent }) {
+export default function ChatThread({ chat, number, canSend, connect, onBack, onSent }) {
   const phone = useZoomPhone()
   const sessions = chat.sessions.join(',')
   const [state, setState] = useState({ loading: Boolean(sessions), error: null, messages: [], cursor: null, optedOut: false })
@@ -225,9 +225,13 @@ export default function ChatThread({ chat, number, canSend, onBack, onSent }) {
             <BellOff className="mt-0.5 size-4 shrink-0" /> This person&apos;s last message was STOP, so they have opted out of texts. Call or email them instead.
           </p>
         ) : !canSend ? (
-          <p className="bg-muted text-muted-foreground flex items-start gap-2 rounded-lg px-3 py-2 text-sm">
-            <Info className="mt-0.5 size-4 shrink-0" /> {formatPhone(number)} can receive texts here, but Zoom does not let the CRM send from it. Reply from the Zoom app.
-          </p>
+          <div className="bg-muted text-muted-foreground flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm">
+            <Info className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">
+              {connect ? `Connect this number's Zoom login to reply from here.` : `${formatPhone(number)} can only receive texts here. Reply from the Zoom app.`}
+            </span>
+            {connect}
+          </div>
         ) : (
           <form onSubmit={send} className="bg-card focus-within:border-ring focus-within:ring-ring/30 flex items-end gap-2 rounded-2xl border p-2 shadow-xs transition-shadow focus-within:ring-[3px]">
             <textarea

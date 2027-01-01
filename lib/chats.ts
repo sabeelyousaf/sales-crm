@@ -55,7 +55,7 @@ type ChatRow = {
 export async function listChats(
   user: SessionUser,
   number: string,
-  { search = '', status = '', reply = '', before }: { search?: string; status?: string; reply?: string; before?: Cursor } = {},
+  { search = '', status = '', reply = '', from, to, before }: { search?: string; status?: string; reply?: string; from?: Date; to?: Date; before?: Cursor } = {},
 ) {
   const ids = await visibleUserIds(user)
   const where: Prisma.Sql[] = [olderThan(Prisma.sql`c.at`, Prisma.sql`c.phone`, before)]
@@ -67,6 +67,9 @@ export async function listChats(
     where.push(byPhone ? Prisma.sql`(strpos(c.phone, ${phone}) > 0 OR l.name ILIKE ${like})` : Prisma.sql`l.name ILIKE ${like}`)
   }
   if (status) where.push(Prisma.sql`l.status = ${status}`)
+  // By the chat's latest message, the date the list shows; `to` is exclusive
+  if (from) where.push(Prisma.sql`c.at >= (${from.toISOString()}::text)::timestamptz AT TIME ZONE 'UTC'`)
+  if (to) where.push(Prisma.sql`c.at < (${to.toISOString()}::text)::timestamptz AT TIME ZONE 'UTC'`)
   if (reply === 'needed') where.push(Prisma.sql`m.direction = 'In' AND NOT m."optedOut"`)
   if (reply === 'sent') where.push(Prisma.sql`m.direction <> 'In'`)
 

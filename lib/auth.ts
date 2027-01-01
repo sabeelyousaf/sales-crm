@@ -64,6 +64,22 @@ export function verifySessionToken(token: string): JwtPayload | null {
   }
 }
 
+type ZoomState = { uid: number; number: string; nonce: string; page: string }
+
+/** Carried through Zoom's sign-in, so the answer is known to belong to our own request. */
+export function createZoomState(state: ZoomState) {
+  return jwt.sign({ ...state, typ: 'zoom_oauth' }, jwtSecret(), { expiresIn: '10m' })
+}
+
+export function verifyZoomState(token: string): ZoomState | null {
+  try {
+    const p = jwt.verify(token, jwtSecret()) as ZoomState & { typ?: string }
+    return p.typ === 'zoom_oauth' && typeof p.uid === 'number' ? p : null
+  } catch {
+    return null
+  }
+}
+
 const TWO_FA_PENDING_TYP = '2fa_pending' as const
 const TWO_FA_SETUP_TYP = '2fa_setup' as const
 

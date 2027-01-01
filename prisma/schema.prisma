@@ -324,3 +324,18 @@ model ZoomRecord {
   @@index([kind, happenedAt])
   @@index([parentId])
 }
+
+/// A Zoom login that allowed the CRM to text from its own number
+/// (lib/zoom-oauth.ts). Tokens are encrypted.
+model ZoomConnection {
+  zoomUserId    String   @id
+  email         String
+  accessToken   String
+  refreshToken  String
+  expiresAt     DateTime
+  /// Zoom no longer accepts it: the person has to connect again
+  broken        Boolean  @default(false)
+  connectedById Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}

@@ -3,6 +3,8 @@ import { okJson } from '@/lib/api-response'
 import { route, readBody } from '@/lib/api-handler'
 import { HttpError } from '@/lib/access'
 import { audit } from '@/lib/audit'
+import type { SessionUser } from '@/lib/auth'
+import { chatNumberScope } from '@/lib/chats'
 import { assertEntityAccess, type EntityKind } from '@/lib/entities'
 import { isZoomConfigured } from '@/lib/zoom'
 import { sendSms, smsConversation, smsDigits, smsSenderNumbers } from '@/lib/zoom-sms'
@@ -22,6 +24,13 @@ function pickRecord(src: Record<string, unknown>) {
   const id = Number(src[`${kind}Id`])
   if (!Number.isInteger(id)) throw new HttpError(400, `Invalid ${kind}Id`, 'VALIDATION_ERROR')
   return { kind, id }
+}
+
+/** The shared owner number, plus connected numbers this user may open in Chats. */
+async function sendersFor(user: SessionUser) {
+  const [senders, own] = await Promise.all([smsSenderNumbers(), prisma.phoneNumber.findMany({ where: chatNumberScope(user), select: { number: true } })])
+  const mine = new Set(own.map((n) => n.number))
+  return senders.filter((s) => !s.loginId || mine.has(s.number))
 }
 
 /**
@@ -47,7 +56,7 @@ export const GET = route(async ({ request, user }) => {
     return okJson(request, { zoomConfigured: true, hasPhone: true, partial: true, ...saved, senders: [] })
   }
 
-  const [{ messages, cursor, optedOut }, senders] = await Promise.all([smsConversation(phone!), smsSenderNumbers()])
+  const [{ messages, cursor, optedOut }, senders] = await Promise.all([smsConversation(phone!), sendersFor(user)])
   // Reply from the number this person last texted with, if it can still send
   const last = [...messages].reverse().find((m) => m.companyNumber && senders.some((s) => s.number === m.companyNumber))
   return okJson(request, {
@@ -69,7 +78,9 @@ export const POST = route(async ({ request, user }) => {
   const phone = await recordPhone(kind, id)
   if (!smsDigits(phone)) throw new HttpError(400, 'This record has no phone number that can receive SMS', 'VALIDATION_ERROR')
 
-  const sent = await sendSms({ from: String(body.from ?? ''), to: phone!, message: String(body.message ?? '') })
+  const from = String(body.from ?? '').replace(/\D/g, '')
+  if (!(await sendersFor(user)).some((s) => s.number === from)) throw new HttpError(403, 'You cannot send from this number', 'FORBIDDEN')
+  const sent = await sendSms({ from, to: phone!, message: String(body.message ?? '') })
   await audit(user, 'sms', kind, id, `Sent SMS to ${phone}`)
   return okJson(request, sent, { statusCode: 201 })
 })

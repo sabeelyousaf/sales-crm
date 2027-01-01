@@ -5,8 +5,10 @@
  */
 import { prisma } from './db'
 import { HttpError } from './access'
+import { formatPhone } from './phone'
 import { mapLimit, zoomList, zoomPost } from './zoom'
 import { saveMessage } from './zoom-inbound'
+import { connectedLogins, loginToken, markBroken } from './zoom-oauth'
 
 const DAY = 86_400_000
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
@@ -46,44 +48,49 @@ export type SmsMessage = {
 }
 
 /**
- * Company numbers the CRM can send from, cached for 10 minutes.
- * A Server-to-Server app sends as the Zoom account owner, and Zoom refuses
- * ("does not belong to the current user") texts from anyone else's number, so
- * only the owner's 10DLC-registered numbers are offered. Sending as each rep
- * would need a user-managed OAuth app.
+ * Company numbers with the Zoom login each belongs to. Zoom only sends a text
+ * with a token from that login: the CRM's own (Server-to-Server) app acts as
+ * the account owner, and the other logins are connected one by one
+ * (lib/zoom-oauth.ts). `registered` numbers are on a 10DLC campaign.
  */
-export async function smsSenderNumbers() {
-  return (await zoomNumbers()).senders
-}
-
-type ZoomNumbers = {
-  senders: { number: string; label: string; ownerId: string | null }[]
-  /** number → email of the Zoom user it belongs to */
-  emails: Map<string, string>
-}
-let numbersCache: ({ at: number } & ZoomNumbers) | null = null
-export async function zoomNumbers(): Promise<ZoomNumbers> {
-  if (numbersCache && Date.now() - numbersCache.at < 10 * 60_000) return numbersCache
+type CompanyNumber = { number: string; label: string; registered: boolean; ownedByAccountOwner: boolean; login: { id: string; email: string | null } | null }
+let numbersCache: { at: number; list: CompanyNumber[] } | null = null
+async function companyNumbers() {
+  if (numbersCache && Date.now() - numbersCache.at < 10 * 60_000) return numbersCache.list
   const [nums, users] = await Promise.all([
     zoomList<any>('/phone/numbers', 'phone_numbers', { type: 'assigned' }),
     zoomList<any>('/users', 'users', { status: 'active' }),
   ])
   const owner = users.find((u) => u.role_id === '0' || /owner/i.test(u.role_name || ''))
-  const senders = nums
-    .filter((n) => n.campaign && n.assignee && n.status !== 'pending' && (!owner || n.assignee.id === owner.id))
-    .map((n) => ({
-      number: String(n.number).replace(/\D/g, ''),
-      label: `${n.number}${n.assignee?.name ? ` · ${n.assignee.name}` : ''}`,
-      ownerId: n.assignee?.type === 'user' ? String(n.assignee.id) : null,
-    }))
-  const emailOf = new Map<string, string>(users.map((u) => [String(u.id), u.email]))
-  const emails = new Map<string, string>()
-  for (const n of nums) {
-    const email = emailOf.get(String(n.assignee?.id))
-    if (email) emails.set(String(n.number).replace(/\D/g, ''), email)
+  const emails = new Map<string, string>(users.map((u) => [String(u.id), u.email]))
+  const list = nums.map((n) => ({
+    number: String(n.number).replace(/\D/g, ''),
+    label: `${n.number}${n.assignee?.name ? ` · ${n.assignee.name}` : ''}`,
+    registered: Boolean(n.campaign && n.assignee && n.status !== 'pending'),
+    ownedByAccountOwner: !owner || n.assignee?.id === owner.id,
+    login: n.assignee?.type === 'user' ? { id: String(n.assignee.id), email: emails.get(String(n.assignee.id)) ?? null } : null,
+  }))
+  numbersCache = { at: Date.now(), list }
+  return list
+}
+
+/** What the CRM can do with each number. Connections are read fresh, so a new one works at once. */
+export async function zoomNumbers() {
+  const [list, connected] = await Promise.all([companyNumbers(), connectedLogins()])
+  const viaLogin = (n: CompanyNumber) => !n.ownedByAccountOwner && Boolean(n.login && connected.has(n.login.id))
+  return {
+    /** `loginId` is set when the text must go out with that login's own token */
+    senders: list
+      .filter((n) => n.registered && (n.ownedByAccountOwner || viaLogin(n)))
+      .map((n) => ({ number: n.number, label: n.label, userId: n.login?.id ?? null, loginId: viaLogin(n) ? n.login!.id : null })),
+    logins: new Map(list.flatMap((n) => (n.login ? [[n.number, n.login] as const] : []))),
+    /** Registered numbers that only need their login connected */
+    connectable: new Set(list.filter((n) => n.registered && n.login && !n.ownedByAccountOwner && !viaLogin(n)).map((n) => n.number)),
   }
-  numbersCache = { at: Date.now(), senders, emails }
-  return numbersCache
+}
+
+export async function smsSenderNumbers() {
+  return (await zoomNumbers()).senders
 }
 
 /** One entry of Zoom's `sms_histories`, live or as stored in ZoomRecord. */
@@ -247,12 +254,13 @@ export async function sendSms({ from, to, message }: { from: string; to: string;
   if (text.length > 500) throw new HttpError(400, 'Messages can be at most 500 characters', 'VALIDATION_ERROR')
   const sender = (await smsSenderNumbers()).find((n) => n.number === String(from).replace(/\D/g, ''))
   if (!sender) throw new HttpError(400, 'That number cannot send SMS', 'VALIDATION_ERROR')
+  const token = sender.loginId ? await loginToken(sender.loginId) : undefined
   try {
     const sent = await zoomPost<{ message_id: string; session_id: string; date_time: string }>('/phone/sms/messages', {
-      sender: { phone_number: e164(sender.number), ...(sender.ownerId ? { user_id: sender.ownerId } : {}) },
+      sender: { phone_number: e164(sender.number), ...(sender.userId ? { user_id: sender.userId } : {}) },
       to_members: [{ phone_number: e164(toDigits) }],
       message: text,
-    })
+    }, token)
     // The text has gone out, so a failed copy must not look like a failed send
     const at = new Date(sent.date_time || Date.now())
     await saveMessage({ ...sent, message: text }, toDigits, sender.number, at, 'Out').catch((err) => console.error('[sms] sent text not saved', err))
@@ -263,8 +271,12 @@ export async function sendSms({ from, to, message }: { from: string; to: string;
     if (/^Zoom: \+?\d{10,15}$/.test(msg.trim())) {
       throw new HttpError(400, `${e164(toDigits)} has opted out of texts (replied STOP). They must text START before you can message them again.`, 'SMS_OPTED_OUT')
     }
+    if (sender.loginId && /access token/i.test(msg)) {
+      await markBroken(sender.loginId)
+      throw new HttpError(400, `${formatPhone(sender.number)} has to be connected to Zoom again`, 'ZOOM_RECONNECT')
+    }
     if (/does not belong/i.test(msg)) {
-      throw new HttpError(400, `Zoom won't send from ${e164(sender.number)}: the CRM's Zoom app can only text from the Zoom account owner's number.`, 'ZOOM_SMS_SENDER')
+      throw new HttpError(400, `Zoom won't send from ${e164(sender.number)}: the number belongs to a different Zoom login.`, 'ZOOM_SMS_SENDER')
     }
     throw err
   }

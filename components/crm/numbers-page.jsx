@@ -20,10 +20,11 @@ import {
 import EmptyState from '@/components/empty-state'
 import { api } from '@/lib/api-client'
 import { formatPhone } from '@/lib/phone'
-import { ErrorBlock, NativeSelect, PageToolbar, SearchInput } from './controls'
+import { ConfirmDialog, ErrorBlock, NativeSelect, PageToolbar, Pill, SearchInput } from './controls'
 import { TableSkeleton } from './skeletons'
 import { useCurrentUser } from './hooks'
 import { personName } from './format'
+import { ConnectZoom, useZoomResult } from './zoom-connect'
 
 const HELP = {
   ADMIN: 'Give each number to a sales manager (or straight to a rep). Leads on the number move to whoever holds it.',
@@ -33,10 +34,13 @@ const HELP = {
 
 export default function NumbersPage() {
   const me = useCurrentUser()
+  useZoomResult()
   const [state, setState] = useState({ loading: true, error: null, numbers: [], assignable: [] })
   const [search, setSearch] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [savingId, setSavingId] = useState(null)
+  const [sending, setSending] = useState({}) // number → { email, canSend, connected, canConnect }
+  const [disconnecting, setDisconnecting] = useState(null)
   const [pending, setPending] = useState(null) // { number, userId } awaiting confirmation
 
   const load = useCallback(async (sync) => {
@@ -48,9 +52,30 @@ export default function NumbersPage() {
     }
   }, [])
 
+  const loadSending = useCallback(
+    () =>
+      api('/api/chats/numbers')
+        .then((list) => setSending(Object.fromEntries(list.map((n) => [n.number, n]))))
+        .catch(() => {}), // the column stays empty; the numbers are still useful
+    [],
+  )
+
   useEffect(() => {
     load()
-  }, [load])
+    loadSending()
+  }, [load, loadSending])
+
+  const disconnect = async () => {
+    try {
+      await api('/api/zoom/oauth', { method: 'DELETE', query: { number: disconnecting } })
+      toast.success('Zoom disconnected')
+      await loadSending()
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setDisconnecting(null)
+    }
+  }
 
   const sync = async () => {
     setSyncing(true)
@@ -71,7 +96,7 @@ export default function NumbersPage() {
     }
   }
 
-  if (!me) return <TableSkeleton columns={5} />
+  if (!me) return <TableSkeleton columns={6} />
   const isAdmin = me.role === 'ADMIN'
   const canAssign = me.role !== 'SALES_REP'
   const q = search.trim().toLowerCase()
@@ -112,7 +137,7 @@ export default function NumbersPage() {
 
       <Card className="p-4">
         {state.loading ? (
-          <TableSkeleton columns={5} />
+          <TableSkeleton columns={6} />
         ) : state.error ? (
           <ErrorBlock message={state.error} onRetry={() => load()} />
         ) : rows.length === 0 ? (
@@ -126,7 +151,8 @@ export default function NumbersPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Number</TableHead>
-                <TableHead>Zoom name</TableHead>
+                <TableHead>Zoom login</TableHead>
+                <TableHead>Texting</TableHead>
                 {isAdmin && <TableHead>Manager</TableHead>}
                 <TableHead>{canAssign ? 'Assigned to' : 'Holder'}</TableHead>
                 <TableHead className="text-right">Leads</TableHead>
@@ -136,7 +162,26 @@ export default function NumbersPage() {
               {rows.map((n) => (
                 <TableRow key={n.id}>
                   <TableCell className="font-medium whitespace-nowrap tabular-nums">{formatPhone(n.number)}</TableCell>
-                  <TableCell className="text-muted-foreground">{n.label || '—'}</TableCell>
+                  <TableCell>
+                    {n.label || '—'}
+                    {sending[n.number]?.email && <span className="text-muted-foreground block text-xs">{sending[n.number].email}</span>}
+                  </TableCell>
+                  <TableCell>
+                    {sending[n.number]?.canSend ? (
+                      <span className="flex items-center gap-1">
+                        <Pill value="Active" label="Can send" />
+                        {isAdmin && sending[n.number].connected && (
+                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setDisconnecting(n.number)}>
+                            Disconnect
+                          </Button>
+                        )}
+                      </span>
+                    ) : sending[n.number]?.canConnect ? (
+                      <ConnectZoom n={sending[n.number]} page="numbers" />
+                    ) : (
+                      <span className="text-muted-foreground text-xs">{sending[n.number] ? 'Receive only' : '—'}</span>
+                    )}
+                  </TableCell>
                   {isAdmin && <TableCell>{n.manager ? personName(n.manager) : '—'}</TableCell>}
                   <TableCell>
                     {canAssign ? (
@@ -174,6 +219,15 @@ export default function NumbersPage() {
           </Table>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(disconnecting)}
+        onOpenChange={(open) => !open && setDisconnecting(null)}
+        title="Disconnect this number from Zoom?"
+        description="The CRM will stop sending texts from it until someone connects it again. Chats stay."
+        confirmLabel="Disconnect"
+        onConfirm={disconnect}
+      />
 
       <AlertDialog open={Boolean(pending)} onOpenChange={(open) => !open && setPending(null)}>
         <AlertDialogContent>

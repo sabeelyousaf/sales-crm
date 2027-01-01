@@ -12,7 +12,6 @@ export function formatDateTime(value) {
 export function toDateInput(value) {
   if (!value) return ''
   const d = new Date(value)
-  const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
@@ -62,4 +61,24 @@ const STATUS_TONE = {
 
 export function toneClass(value) {
   return TONES[STATUS_TONE[value] ?? 'gray']
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+/** The last 12 months, newest first, each with its first and last day */
+export function recentMonths() {
+  const now = new Date()
+  return Array.from({ length: 12 }, (_, i) => {
+    const first = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    const prefix = `${first.getFullYear()}-${pad(first.getMonth() + 1)}`
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+    return { value: prefix, label: first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), from: `${prefix}-01`, to: `${prefix}-${pad(days)}` }
+  })
+}
+
+/** yyyy-mm-dd → the instant that local day starts, `plus` days later */
+export function dayStart(value, plus = 0) {
+  if (!value) return ''
+  const [y, m, d] = value.split('-').map(Number)
+  const date = new Date(y, m - 1, d + plus)
+  return isNaN(+date) ? '' : date.toISOString()
 }

@@ -1,5 +1,5 @@
 import { okJson } from '@/lib/api-response'
-import { route, readBody } from '@/lib/api-handler'
+import { optDate, route, readBody } from '@/lib/api-handler'
 import { HttpError } from '@/lib/access'
 import { audit } from '@/lib/audit'
 import { assertEntityAccess } from '@/lib/entities'
@@ -7,7 +7,7 @@ import { prisma } from '@/lib/db'
 import { assertChat, assertChatNumber, listChats, readCursor } from '@/lib/chats'
 import { sendSms } from '@/lib/zoom-sms'
 
-/** Chats on one company number, 20 at a time. Filters: search, status (lead), reply (needed | sent). */
+/** Chats on one company number, 20 at a time. Filters: search, status (lead), reply (needed | sent), from / to (latest message, `to` exclusive). */
 export const GET = route(async ({ request, user }) => {
   const sp = new URL(request.url).searchParams
   const number = await assertChatNumber(user, sp.get('number'))
@@ -15,6 +15,9 @@ export const GET = route(async ({ request, user }) => {
     search: sp.get('search')?.trim(),
     status: sp.get('status') ?? '',
     reply: sp.get('reply') ?? '',
+    // Instants sent by the browser, so a day means the viewer's own day
+    from: optDate(sp.get('from'), 'From') ?? undefined,
+    to: optDate(sp.get('to'), 'To') ?? undefined,
     before: readCursor(sp),
   })
   return okJson(request, chats)
