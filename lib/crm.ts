@@ -31,3 +31,8 @@ export function formatMoney(value: number | null | undefined, currency = 'USD') 
     return `${currency} ${n.toLocaleString()}`
   }
 }
+
+/** Texting several new numbers from Chats */
+export const MAX_NEW_RECIPIENTS = 10
+export const DAILY_NEW_TEXTS = 50
+export const OPT_OUT_LINE = 'Reply STOP to opt out.'

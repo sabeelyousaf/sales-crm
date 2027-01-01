@@ -1,13 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Hash, Loader2, MessagesSquare, Search, SquarePen, UserRound } from 'lucide-react'
+import { Hash, Loader2, MessagesSquare, Search, SquarePen, UserRound, UsersRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api-client'
 import { LEAD_STATUSES } from '@/lib/crm'
 import { formatPhone } from '@/lib/phone'
 import { cn } from '@/lib/utils'
+import { useAssignableUsers, useCurrentUser, useList } from './hooks'
+import ChatCompose from './chat-compose'
 import ChatThread from './chat-thread'
 import { ErrorBlock, NativeSelect, Pill, SearchInput } from './controls'
 import { personName } from './format'
@@ -34,7 +36,7 @@ export function ChatAvatar({ chat, className }) {
   )
 }
 
-function Centered({ icon: Icon, title, description }) {
+function Centered({ icon: Icon, title, description, children }) {
   return (
     <div className="flex h-full flex-col items-center justify-center p-8 text-center">
       <span className="bg-muted text-muted-foreground mb-3 flex size-14 items-center justify-center rounded-full">
@@ -42,6 +44,7 @@ function Centered({ icon: Icon, title, description }) {
       </span>
       <p className="text-sm font-semibold">{title}</p>
       <p className="text-muted-foreground mt-1 max-w-64 text-xs">{description}</p>
+      {children}
     </div>
   )
 }
@@ -94,6 +97,7 @@ function NewChat({ open, onOpenChange, onPick }) {
 }
 
 export default function ChatsPage() {
+  const me = useCurrentUser()
   const [numbers, setNumbers] = useState({ loading: true, error: null, items: [] })
   const [number, setNumber] = useState('')
   const [filters, setFilters] = useState({ search: '', status: '', reply: '' })
@@ -101,6 +105,7 @@ export default function ChatsPage() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [active, setActive] = useState(null)
   const [picking, setPicking] = useState(false)
+  const [composing, setComposing] = useState(false)
   // Counts filter changes, so a slow answer to an old filter is dropped
   const run = useRef(0)
   const moreBusy = useRef(false)
@@ -174,12 +179,14 @@ export default function ChatsPage() {
   const changeNumber = (value) => {
     localStorage.setItem(NUMBER_KEY, value)
     setActive(null)
+    setComposing(false)
     setList({ loading: true, error: null, items: [], cursor: null })
     setNumber(value)
   }
 
   const startChat = async (lead) => {
     setPicking(false)
+    setComposing(false)
     const digits = lead.phone.replace(/\D/g, '')
     const phone = digits.length === 10 ? `1${digits}` : digits
     // Open the existing conversation if there is one
@@ -193,19 +200,24 @@ export default function ChatsPage() {
   }
 
   const current = numbers.items.find((n) => n.number === number)
+  const canCompose = current?.canSend && (me?.role === 'ADMIN' || me?.role === 'SALES_MANAGER')
+  const compose = () => {
+    setActive(null)
+    setComposing(true)
+  }
   const filtered = Boolean(filters.search || filters.status || filters.reply)
   let lastDay = null
 
   return (
     <div className="bg-card flex h-full min-h-0 overflow-hidden rounded-xl border shadow-xs">
-      <section aria-label="Conversations" className={cn('flex w-full min-w-0 shrink-0 flex-col border-r md:w-80 xl:w-96', active && 'hidden md:flex')}>
+      <section aria-label="Conversations" className={cn('flex w-full min-w-0 shrink-0 flex-col border-r md:w-80 xl:w-96', (active || composing) && 'hidden md:flex')}>
         <div className="space-y-3 border-b p-4">
           <div className="flex items-center gap-2">
             <NativeSelect className="min-w-0 flex-1 font-medium" value={number} disabled={numbers.loading} onChange={(e) => changeNumber(e.target.value)} aria-label="Company number">
               {numbers.items.map((n) => (
                 <option key={n.number} value={n.number}>
                   {formatPhone(n.number)}
-                  {n.holder ? ` · ${personName(n.holder)}` : ''}
+                  {n.email || n.label ? ` · ${n.email || n.label}` : ''}
                   {n.canSend ? '' : ' (receive only)'}
                 </option>
               ))}
@@ -220,7 +232,17 @@ export default function ChatsPage() {
             >
               <SquarePen />
             </Button>
+            {canCompose && (
+              <Button variant="outline" size="icon" onClick={compose} aria-label="Text new numbers" title="Text new numbers">
+                <UsersRound />
+              </Button>
+            )}
           </div>
+          {current && (
+            <p className="text-muted-foreground -mt-1 truncate px-1 text-xs" data-number-email title={current.email || undefined}>
+              {[current.email || current.label, current.holder && `held by ${personName(current.holder)}`].filter(Boolean).join(' · ')}
+            </p>
+          )}
           <SearchInput value={filters.search} onChange={(search) => setFilters((f) => ({ ...f, search }))} placeholder="Search name or number" className="sm:w-full [&_input]:rounded-full" />
           <div className="flex items-center gap-1.5">
             {REPLIES.map((r) => (
@@ -285,7 +307,10 @@ export default function ChatsPage() {
                     )}
                     <button
                       type="button"
-                      onClick={() => setActive(c)}
+                      onClick={() => {
+                        setComposing(false)
+                        setActive(c)
+                      }}
                       aria-current={selected || undefined}
                       className={cn('flex w-full cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors', selected ? 'border-accent bg-accent/10' : 'hover:bg-muted/60')}
                     >
@@ -317,11 +342,19 @@ export default function ChatsPage() {
         </div>
       </section>
 
-      <section aria-label="Messages" className={cn('min-w-0 flex-1', !active && 'hidden md:block')}>
-        {active ? (
+      <section aria-label="Messages" className={cn('min-w-0 flex-1', !active && !composing && 'hidden md:block')}>
+        {composing ? (
+          <ChatCompose key={number} number={number} onBack={() => setComposing(false)} onSent={refresh} onOpen={startChat} />
+        ) : active ? (
           <ChatThread key={`${number}-${active.phone}`} chat={active} number={number} canSend={Boolean(current?.canSend)} onBack={() => setActive(null)} onSent={refresh} />
         ) : (
-          <Centered icon={MessagesSquare} title="Select a chat" description="Choose a conversation on the left to read and reply." />
+          <Centered icon={MessagesSquare} title="Select a chat" description="Choose a conversation on the left to read and reply.">
+            {canCompose && (
+              <Button className="mt-4" onClick={compose}>
+                <UsersRound /> Text new numbers
+              </Button>
+            )}
+          </Centered>
         )}
       </section>
 

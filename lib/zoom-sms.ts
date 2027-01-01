@@ -52,23 +52,38 @@ export type SmsMessage = {
  * only the owner's 10DLC-registered numbers are offered. Sending as each rep
  * would need a user-managed OAuth app.
  */
-let numbersCache: { at: number; list: { number: string; label: string; ownerId: string | null }[] } | null = null
 export async function smsSenderNumbers() {
-  if (numbersCache && Date.now() - numbersCache.at < 10 * 60_000) return numbersCache.list
+  return (await zoomNumbers()).senders
+}
+
+type ZoomNumbers = {
+  senders: { number: string; label: string; ownerId: string | null }[]
+  /** number → email of the Zoom user it belongs to */
+  emails: Map<string, string>
+}
+let numbersCache: ({ at: number } & ZoomNumbers) | null = null
+export async function zoomNumbers(): Promise<ZoomNumbers> {
+  if (numbersCache && Date.now() - numbersCache.at < 10 * 60_000) return numbersCache
   const [nums, users] = await Promise.all([
     zoomList<any>('/phone/numbers', 'phone_numbers', { type: 'assigned' }),
     zoomList<any>('/users', 'users', { status: 'active' }),
   ])
   const owner = users.find((u) => u.role_id === '0' || /owner/i.test(u.role_name || ''))
-  const list = nums
+  const senders = nums
     .filter((n) => n.campaign && n.assignee && n.status !== 'pending' && (!owner || n.assignee.id === owner.id))
     .map((n) => ({
       number: String(n.number).replace(/\D/g, ''),
       label: `${n.number}${n.assignee?.name ? ` · ${n.assignee.name}` : ''}`,
       ownerId: n.assignee?.type === 'user' ? String(n.assignee.id) : null,
     }))
-  numbersCache = { at: Date.now(), list }
-  return list
+  const emailOf = new Map<string, string>(users.map((u) => [String(u.id), u.email]))
+  const emails = new Map<string, string>()
+  for (const n of nums) {
+    const email = emailOf.get(String(n.assignee?.id))
+    if (email) emails.set(String(n.number).replace(/\D/g, ''), email)
+  }
+  numbersCache = { at: Date.now(), senders, emails }
+  return numbersCache
 }
 
 /** One entry of Zoom's `sms_histories`, live or as stored in ZoomRecord. */
